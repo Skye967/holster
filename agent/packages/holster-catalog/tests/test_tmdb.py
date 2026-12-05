@@ -16,7 +16,7 @@ import pytest
 from holster_catalog import tmdb
 from holster_catalog.testing import FakeTMDB
 from holster_catalog.tmdb import (
-    MIN_VOTE_COUNT,
+    MIN_VOTE_COUNT_NEWEST,
     MIN_VOTE_COUNT_TOP_RATED,
     TMDBError,
     TMDBUnavailable,
@@ -167,10 +167,12 @@ def test_watch_providers_drops_a_link_that_is_not_https() -> None:
     assert avail["link"] is None
 
 
-def test_vote_count_floor_always_applied() -> None:
+def test_the_default_sort_sends_no_vote_floor() -> None:
+    """It already orders by vote count, so a low-vote row reaches the tail, and
+    on a narrow request the tail is the answer."""
     fake = FakeTMDB()
     run(fake.client().discover(media_type="movie", watch_region="GB"))
-    assert fake.params_for("/discover/movie")["vote_count.gte"] == str(MIN_VOTE_COUNT)
+    assert "vote_count.gte" not in fake.params_for("/discover/movie")
 
 
 def test_watch_region_is_required() -> None:
@@ -727,36 +729,44 @@ def test_the_default_sort_is_most_watched_not_most_trending() -> None:
     assert fake.params_for("/discover/movie")["sort_by"] == "vote_count.desc"
 
 
-def test_ordering_by_rating_raises_the_vote_floor() -> None:
-    """200 votes is enough to keep an obscure title out of a filtered list and
-    nowhere near enough to keep it off the top of a list ordered by rating."""
+def test_ordering_by_rating_carries_the_media_types_own_floor() -> None:
+    """With no floor, an obscure title with a handful of 10/10 votes tops the
+    list."""
+    fake = FakeTMDB()
+    client = fake.client()
+    run(
+        client.discover(
+            media_type="movie", watch_region="US", sort_by="vote_average.desc"
+        )
+    )
+    run(
+        client.discover(media_type="tv", watch_region="US", sort_by="vote_average.desc")
+    )
+    movie = fake.params_for("/discover/movie")
+    tv = fake.params_for("/discover/tv")
+    assert movie["sort_by"] == tv["sort_by"] == "vote_average.desc"
+    assert movie["vote_count.gte"] == str(MIN_VOTE_COUNT_TOP_RATED["movie"])
+    assert tv["vote_count.gte"] == str(MIN_VOTE_COUNT_TOP_RATED["tv"])
+
+
+def test_a_rent_query_carries_its_sorts_floor() -> None:
     fake = FakeTMDB()
     run(
         fake.client().discover(
-            media_type="tv", watch_region="US", sort_by="vote_average.desc"
+            media_type="movie",
+            watch_region="US",
+            sort_by="vote_average.desc",
+            monetization="rent",
         )
     )
-    params = fake.params_for("/discover/tv")
-    assert params["sort_by"] == "vote_average.desc"
-    assert params["vote_count.gte"] == str(MIN_VOTE_COUNT_TOP_RATED)
-    assert MIN_VOTE_COUNT_TOP_RATED > MIN_VOTE_COUNT
-
-
-def test_the_raised_floor_is_scoped_to_the_rating_sort() -> None:
-    """Raising it globally would answer "highest rated" better and every narrow
-    request worse — Korean horror is 15 titles at 200 and 3 at 1000."""
-    fake = FakeTMDB()
-    run(
-        fake.client().discover(
-            media_type="movie", watch_region="US", sort_by="vote_count.desc"
-        )
-    )
-    assert fake.params_for("/discover/movie")["vote_count.gte"] == str(MIN_VOTE_COUNT)
+    params = fake.params_for("/discover/movie")
+    assert params["with_watch_monetization_types"] == "rent|buy"
+    assert params["vote_count.gte"] == str(MIN_VOTE_COUNT_TOP_RATED["movie"])
 
 
 def test_newest_sorts_by_the_media_types_own_release_date() -> None:
-    """At the default floor: the newest titles people have actually watched,
-    not last week's unknowns."""
+    """At a floor of its own: last week's releases, without the rows nobody has
+    voted on."""
     fake = FakeTMDB()
     client = fake.client()
     run(client.discover(media_type="movie", watch_region="US", sort_by="newest"))
@@ -765,7 +775,7 @@ def test_newest_sorts_by_the_media_types_own_release_date() -> None:
     tv = fake.params_for("/discover/tv")
     assert movie["sort_by"] == "primary_release_date.desc"
     assert tv["sort_by"] == "first_air_date.desc"
-    assert movie["vote_count.gte"] == tv["vote_count.gte"] == str(MIN_VOTE_COUNT)
+    assert movie["vote_count.gte"] == tv["vote_count.gte"] == str(MIN_VOTE_COUNT_NEWEST)
 
 
 def test_mood_keywords_are_ored_so_a_mood_does_not_zero_the_query() -> None:

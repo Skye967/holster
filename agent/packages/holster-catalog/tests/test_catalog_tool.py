@@ -244,11 +244,9 @@ def test_search_uses_callers_region_and_providers_never_the_models() -> None:
     params = fake_tmdb.params_for("/discover/movie")
     assert params["watch_region"] == "GB"
     assert params["with_watch_providers"] == "8|9"
-    # Correctness floors from tmdb.py — the model must not be able to lower
-    # either, and this must still hold once a request has gone through the
-    # full interpret -> discover() -> rank path, not just discover() in
-    # isolation.
-    assert params["vote_count.gte"] == str(tmdb.MIN_VOTE_COUNT)
+    # tmdb.py's subscription floor: a turn that did not ask to rent is flatrate
+    # only, and that must still hold once a request has gone through the full
+    # interpret -> discover() -> rank path, not just discover() in isolation.
     assert params["with_watch_monetization_types"] == "flatrate"
 
 
@@ -484,7 +482,6 @@ def test_search_never_relaxes_services_region_or_exclusions() -> None:
         assert params["watch_region"] == "GB"
         assert params["with_watch_providers"] == "8|9"
         assert params["with_watch_monetization_types"] == "flatrate"
-        assert params["vote_count.gte"] == str(tmdb.MIN_VOTE_COUNT)
         assert params["without_genres"] == "27"  # horror, from the frozen table
 
 
@@ -636,8 +633,6 @@ def test_search_rent_turn_queries_by_region_without_the_provider_list() -> None:
     assert params["with_watch_monetization_types"] == "rent|buy"
     assert "with_watch_providers" not in params
     assert params["watch_region"] == "US"
-    # The floors a rent turn must not escape just by taking a different branch.
-    assert params["vote_count.gte"] == str(tmdb.MIN_VOTE_COUNT)
 
 
 def test_search_rent_turn_still_cuts_streaming_to_the_users_services() -> None:
@@ -1799,7 +1794,7 @@ def test_title_lookup_ignores_the_interpreted_media_type() -> None:
     # series. The interpret call guessed movie here and must not be believed.
     fake_tmdb = FakeTMDB()
     # TMDB's own order: the series first, the 1930 film after it. The film
-    # is under MIN_VOTE_COUNT anyway, so both signals point the same way.
+    # is under NAMESAKE_MIN_VOTES anyway, so both signals point the same way.
     _queue_title_lookup(
         fake_tmdb,
         raw_named(22, "The Office", 5452, media_type="tv"),
@@ -2203,8 +2198,8 @@ def test_title_lookup_keeps_an_exact_match_under_the_vote_floor() -> None:
     fake_tmdb = FakeTMDB()
     _queue_title_lookup(
         fake_tmdb,
-        raw_named(1, "Task", tmdb.MIN_VOTE_COUNT - 50),
-        raw_named(2, "Task Force", tmdb.MIN_VOTE_COUNT * 2),
+        raw_named(1, "Task", catalog_tool.NAMESAKE_MIN_VOTES - 50),
+        raw_named(2, "Task Force", catalog_tool.NAMESAKE_MIN_VOTES * 2),
     )
     _queue_enrichment(
         fake_tmdb, media_type="movie", tmdb_id=1, title="Task", flatrate=[NETFLIX]
@@ -2269,8 +2264,8 @@ def test_title_lookup_picks_the_name_over_tmdbs_top_result() -> None:
     fake_tmdb = FakeTMDB()
     _queue_title_lookup(
         fake_tmdb,
-        raw_named(1, "Task Force", tmdb.MIN_VOTE_COUNT * 2),
-        raw_named(2, "Task", tmdb.MIN_VOTE_COUNT * 3),
+        raw_named(1, "Task Force", catalog_tool.NAMESAKE_MIN_VOTES * 2),
+        raw_named(2, "Task", catalog_tool.NAMESAKE_MIN_VOTES * 3),
     )
     _queue_enrichment(
         fake_tmdb, media_type="movie", tmdb_id=2, title="Task", flatrate=[NETFLIX]
@@ -2709,60 +2704,39 @@ def test_genres_holds_when_the_genre_never_reached_the_query() -> None:
     assert "with_genres" not in fake_tmdb.all_params_for("/discover/tv")[0]
 
 
-# --- the rating bar: the last rung, and the only one about ordering ----------
-
-
-def test_the_rating_bar_bends_for_a_narrow_best_query() -> None:
-    """Ordering by rating carries a 1000-vote floor, and on a narrow request
-    that floor is most of the result set. Falling back to the default sort
-    restores the rest at the ordinary floor."""
+def test_a_thin_rating_query_keeps_its_vote_floor() -> None:
+    """Nothing lowers the rating sort's floor: a query too narrow to fill at it
+    widens what the user asked for, never the bar."""
     fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/discover/movie", _page(101, 102, 103))
-    fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
+    fake_tmdb.ok("/discover/movie", _page(101))
 
     async def fake_interpret(message: str) -> Intent:
         return make_intent(sort_by="vote_average.desc")
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
-    calls = fake_tmdb.all_params_for("/discover/movie")
-    assert result.relaxed == ["rating"]
-    assert calls[0]["sort_by"] == "vote_average.desc"
-    assert calls[0]["vote_count.gte"] == str(tmdb.MIN_VOTE_COUNT_TOP_RATED)
-    # The bar bends; the ordering the user asked for does not. The rank call never
-    # sees a rating, so a most-watched page could not be put back in rating
-    # order downstream.
-    assert calls[1]["sort_by"] == "vote_average.desc"
-    assert calls[1]["vote_count.gte"] == str(tmdb.MIN_VOTE_COUNT)
-
-
-def test_the_rating_bar_holds_when_the_query_was_not_sorted_by_rating() -> None:
-    fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/discover/movie", _page(101))
-
-    result = _search(fake_tmdb)
-
     assert result.relaxed == []
     assert fake_tmdb.count("/discover/movie") == 1
+    assert fake_tmdb.params_for("/discover/movie")["vote_count.gte"] == str(
+        tmdb.MIN_VOTE_COUNT_TOP_RATED["movie"]
+    )
 
 
-def test_the_rating_bar_bends_after_every_constraint_the_user_stated() -> None:
-    """Last on purpose: these rows are the small-sample ratings the floor
-    exists to suppress, so they must land behind the confidently-rated ones
-    rather than interleaving with them."""
+def test_a_thin_rating_query_widens_the_request_at_the_same_floor() -> None:
     fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/discover/movie", _page(101))  # as asked
-    fake_tmdb.ok("/discover/movie", _page(102))  # runtime dropped
-    fake_tmdb.ok("/discover/movie", _page(103))  # rating bar dropped
+    fake_tmdb.ok("/discover/movie", _page(101))
+    fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90, sort_by="vote_average.desc")
+        return make_intent(sort_by="vote_average.desc", max_runtime_minutes=90)
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
-    assert result.relaxed == ["runtime", "rating"]
-    assert [p["tmdb_id"] for p in result.picks] == [101, 102, 103]
-    assert result.exact_matches == 1
+    assert result.relaxed == ["runtime"]
+    calls = fake_tmdb.all_params_for("/discover/movie")
+    assert len(calls) == 2
+    for params in calls:
+        assert params["vote_count.gte"] == str(tmdb.MIN_VOTE_COUNT_TOP_RATED["movie"])
 
 
 # --- the ladder's own budget ------------------------------------------------
@@ -3653,8 +3627,8 @@ def test_all_shown_message_is_not_the_all_judged_one() -> None:
 
 def test_all_shown_message_does_not_claim_the_catalog_is_exhausted() -> None:
     """No search earns "everything there is": the read can stop at the page
-    ceiling, the clock or a failed call, and every query carries a vote floor
-    the user never stated (tmdb.py's MIN_VOTE_COUNT). Claiming the catalog is
+    ceiling, the clock or a failed call, and the rating and newest sorts carry
+    a vote floor the user never stated. Claiming the catalog is
     out is the same class of false statement all_judged and all_shown were
     split apart to avoid."""
     shown = _nothing_found_message("all_shown", [])
@@ -3692,13 +3666,6 @@ def test_every_relaxable_constraint_has_a_label() -> None:
     "loosening vote_average.desc". Cheap to assert, so the sync is checked
     rather than remembered."""
     assert set(get_args(RelaxedConstraint)) <= _RELAXED_LABELS.keys()
-
-
-def test_the_rating_bar_is_spoken_in_both_sentences() -> None:
-    """One rung, two places it can surface: above a widened list, and in the
-    nothing-found reply."""
-    assert "the rating bar" in _relaxed_note(["rating"], exact_matches=1, total=5)
-    assert "the rating bar" in _nothing_found_message("nothing_matched", ["rating"])
 
 
 def test_no_note_when_nothing_was_relaxed() -> None:

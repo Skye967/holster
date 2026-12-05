@@ -283,10 +283,14 @@ export function TitleCard({
           {pick.genre_names.length > 0 && (
             <span>{pick.genre_names.join(", ")}</span>
           )}
-          <span className="flex items-center gap-0.5">
-            <Star className="size-3 fill-current" aria-hidden />
-            {pick.vote_average.toFixed(1)}
-          </span>
+          {/* TMDB gives an unrated title a 0.0 average, which would read as
+              the worst score rather than none. */}
+          {pick.vote_count > 0 && (
+            <span className="flex items-center gap-0.5">
+              <Star className="size-3 fill-current" aria-hidden />
+              {pick.vote_average.toFixed(1)}
+            </span>
+          )}
         </div>
         {cast.length > 0 && (
           <p className="truncate text-xs text-muted-foreground">
