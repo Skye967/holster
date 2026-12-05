@@ -5,6 +5,21 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.3.0 - 2026-11-23
+
+### Changed
+
+- `TMDBClient.discover()`'s vote floor follows the sort: none on `vote_count.desc`, 50
+  votes for movies and 100 for TV on `vote_average.desc`, and 10 on `newest` (was 200 on
+  `vote_count.desc` and `newest`, 1000 on `vote_average.desc`).
+- The catalog ladder no longer lowers the rating sort's floor; a rating query too narrow
+  to fill widens only what the user asked for.
+
+### Removed
+
+- `"rating"` from `RelaxedConstraint`.
+- `TMDBClient.discover()`'s `min_vote_count` parameter.
+
 ## 0.2.0 - 2026-11-07
 
 ### Added

@@ -75,7 +75,6 @@ from langchain_core.prompts import ChatPromptTemplate, PromptTemplate
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from holster_catalog.tmdb import (
-    MIN_VOTE_COUNT,
     MOVIE_GENRES,
     PAGE_SIZE,
     TV_GENRES,
@@ -321,7 +320,7 @@ class CatalogToolError(Exception):
 
 
 # The soft constraints find_candidates() can drop, in the order it drops them, when a
-# query comes back under the result floor (see RESULT_FLOOR). watch_region,
+# query comes back under the result floor (see RESULT_FLOOR).
 # Never in this list: watch_region and watch_providers, which are the caller's
 # own country and ticked services rather than anything the turn asked for; and
 # monetization, media_type and every exclusion, which are what it did ask for
@@ -330,11 +329,7 @@ class CatalogToolError(Exception):
 # and crew: a named person is the request itself, not a filter on it, so
 # padding two genuine matches with three unrelated films buys a count and
 # loses the answer.
-#
-# "rating" is last on purpose: it drops the rating sort, and with it the 1000-vote
-# floor that sort carries, so its rows are less confidently rated than rung 0's.
-# Behind the exact matches is exactly where they belong — see the rung itself.
-RelaxedConstraint = Literal["keywords", "runtime", "year", "genres", "rating"]
+RelaxedConstraint = Literal["keywords", "runtime", "year", "genres"]
 
 # A recommendation list aims for RESULT_FLOOR..RESULT_CEILING titles. The
 # ceiling is what paging reads toward and what the picks are cut to; the floor
@@ -444,7 +439,6 @@ _RELAXED_LABELS = {
     "year": "the year",
     "keywords": "the mood",
     "genres": "the genre",
-    "rating": "the rating bar",
 }
 
 
@@ -508,11 +502,10 @@ def _nothing_found_message(
         )
     if cause == "all_shown":
         # "everything I found", not "everything there is": the read can stop at
-        # the page ceiling, the clock, or a failed call, and every query is
-        # filtered by a vote floor the user never stated (tmdb.py's
-        # MIN_VOTE_COUNT), which only the rating sort's rung bends and only
-        # back to that same floor. What this search got to is the most it can
-        # claim.
+        # the page ceiling, the clock, or a failed call, and the rating and
+        # newest sorts are filtered by a vote floor the user never stated
+        # (tmdb.py's MIN_VOTE_COUNT_TOP_RATED and MIN_VOTE_COUNT_NEWEST). What
+        # this search got to is the most it can claim.
         return (
             "I've already shown you everything I found for that. Try "
             "something different and I'll keep looking."
@@ -939,12 +932,15 @@ def _matching_titles(
     return by_votes(exact), by_votes(article), by_votes(continued)
 
 
+NAMESAKE_MIN_VOTES = 200
+
+
 def _believable(tier: list[Title]) -> list[Title]:
-    """The vote floor as this path uses it: enough votes to be the title
-    someone meant, rather than the 0-vote short that shares its name. It
-    filters within a tier and never empties one that had rows — the caller
-    keeps a single best match when nothing clears it."""
-    return [t for t in tier if t["vote_count"] >= MIN_VOTE_COUNT]
+    """Enough votes to be the title someone meant, rather than the 0-vote
+    short that shares its name. It filters within a tier and never empties
+    one that had rows — the caller keeps a single best match when nothing
+    clears it."""
+    return [t for t in tier if t["vote_count"] >= NAMESAKE_MIN_VOTES]
 
 
 def _vote_count(title: Title) -> int:
@@ -963,13 +959,10 @@ async def lookup_title(
 
     Selection is _matching_titles() for *which* rows carry the name, then one
     judgement here: of those, keep the ones prominent enough to believe.
-    MIN_VOTE_COUNT is discover()'s bar for "worth putting in front of
-    someone", borrowed for a smaller question — is this a real title, or the
-    0-vote short that happens to share the name?
 
-    The floor filters, it never gates: when nothing clears it the best match
-    is still shown, alone. Obscure is not absent — most TV, documentaries and
-    anything released last week sit under 200 votes, and "is Nightfall
+    NAMESAKE_MIN_VOTES filters, it never gates: when nothing clears it the best
+    match is still shown, alone. Obscure is not absent — most TV, documentaries
+    and anything released last week sit under it, and "is Nightfall
     streaming" must answer about Nightfall rather than about whatever TMDB
     ranked first. One card rather than several because the card names what it
     found, so a wrong guess reads as a wrong guess where a row reads as an
@@ -1263,7 +1256,7 @@ async def find_candidates(
     rent this" asks. The model still cannot name a service — it has no field
     for one — and what a card claims about streaming is cut to the caller's
     own subscriptions downstream, by _merge_enrichment. The rung order, the
-    vote floor, the verdict and shown exclusions and the exactness-first cut
+    sort's vote floor, the verdict and shown exclusions and the exactness-first cut
     all apply to a rent turn as to any other. A rent turn that finds a title
     the user already subscribes to reports it as streaming, not as rentable.
 
@@ -1333,7 +1326,6 @@ async def find_candidates(
     release_year_lte = args.release_year_lte
     keywords = args.keywords
     genres = args.genres
-    min_vote_count: int | None = None
 
     # Never a rung: the ladder widens a subscription query but never converts
     # it into a rent one, which would answer a question the user did not ask.
@@ -1357,7 +1349,6 @@ async def find_candidates(
             release_year_gte=release_year_gte,
             release_year_lte=release_year_lte,
             sort_by=args.sort_by,
-            min_vote_count=min_vote_count,
             page=page,
         )
 
@@ -1558,27 +1549,6 @@ async def find_candidates(
                 genres = []
                 absorb(await discover(), len(relaxed) + 1)
                 relaxed.append("genres")
-
-            # Last, and the only rung that drops something the user did not
-            # state. Ordering by rating carries a 1000-vote floor (tmdb.py's
-            # MIN_VOTE_COUNT_TOP_RATED) to stop small-sample inflation, and on a
-            # narrow request that floor is most of the result set: Korean horror
-            # on a six-service account is 15 titles at 200 votes and 3 at 1000.
-            # Lowering the bar restores the other twelve.
-            #
-            # The bar, not the sort. Dropping to vote_count.desc would also
-            # restore them, but the rank call is never given a rating (see
-            # _format_candidates), so nothing downstream could put a
-            # most-watched page back into rating order — "the best Korean
-            # horror" would quietly stop being about ratings at all.
-            #
-            # Last on purpose. These rows are exactly the small-sample ratings
-            # the floor exists to suppress, so the rung sort keeps them behind
-            # the confidently-rated ones.
-            if args.sort_by == "vote_average.desc" and thin():
-                min_vote_count = MIN_VOTE_COUNT
-                absorb(await discover(), len(relaxed) + 1)
-                relaxed.append("rating")
     except TimeoutError:
         logger.warning(
             "catalog ladder budget spent, answering with %d candidates",

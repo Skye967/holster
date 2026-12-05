@@ -15,8 +15,8 @@ about:
 - **The correctness floors.** ``watch_region`` is required on
   every call whose answer depends on country — availability, and any browse that
   filters by service. Name search does not: ``/search/multi`` takes no region,
-  and the availability step that follows it carries one. A ``vote_count.gte``
-  floor is always applied to ``discover`` and cannot be overridden; subscription
+  and the availability step that follows it carries one. ``discover``'s
+  ``vote_count.gte`` floor follows the sort and no caller sets it; subscription
   matching is ``flatrate`` only, kept separate from the ``rent|buy`` a caller
   has to ask for by name. The one URL that arrives whole rather than built
   here — a title's watch page — is dropped unless it is https.
@@ -54,21 +54,20 @@ POSTER_SIZE = "w342"
 LOGO_SIZE = "w92"
 LANGUAGE = "en-US"
 
-# A correctness floor, not a preference: without it "highest rated sci-fi"
-# returns an obscure short with three 10/10 votes. The model must not be able to
-# lower it, so it is not a parameter. Unconditional on discover(); catalog_tool's
-# name lookup reuses the number to rank namesakes, where it filters within a
-# tier rather than gating (see lookup_title).
-MIN_VOTE_COUNT = 200
+# Without a floor the rating sort is led by a handful of perfect scores: "highest
+# rated sci-fi" opens on an obscure short with three 10/10 votes. Set low enough that a
+# narrow request still fills: on a six-service account, Korean horror by rating is
+# 27 titles at 50. TV runs higher because its vote counts run smaller: at 50,
+# top-rated TV drama was led by 55–115-vote shows. Movies stay at 50 at a known
+# cost, so that a well-rated film with few votes can still be found: "the highest
+# rated movies" reaches fan-voted concert films at 76–168 votes, and the rank call,
+# which sees no rating or vote count, has nothing to set them aside on.
+MIN_VOTE_COUNT_TOP_RATED: dict[MediaType, int] = {"movie": 50, "tv": 100}
 
-# The same hazard one tier up, on the one sort exposed to it: 200 votes keeps an
-# obscure short out of a *filtered* list but not off the top of one ordered by
-# rating, where 9.4-from-888-votes outranks Breaking Bad's 8.9 from 18,579.
-# Scoped to this sort rather than raised globally, which would answer every
-# narrow request worse — Korean horror on a six-service account is 15 titles at
-# 200 and 3 at 1000. Not raised further: at 3000 genuine classics with modest
-# vote counts start dropping out (High and Low, 1190).
-MIN_VOTE_COUNT_TOP_RATED = 1000
+# The newest sort orders by release date, so with no floor its top mixes in titles
+# nobody has voted on. Ten keeps last week's releases and drops titles with almost
+# no votes.
+MIN_VOTE_COUNT_NEWEST = 10
 
 # TMDB's fixed page size for every list endpoint. Callers read it to tell
 # "this page is all there is" from "there is another page" without spending a
@@ -632,7 +631,6 @@ class TMDBClient:
         release_year_gte: int | None = None,
         release_year_lte: int | None = None,
         sort_by: DiscoverSort = "vote_count.desc",
-        min_vote_count: int | None = None,
         monetization: Monetization = "subscription",
         page: int = 1,
     ) -> list[Title]:
@@ -668,19 +666,14 @@ class TMDBClient:
             "include_adult": "false",
             "language": LANGUAGE,
             "page": page,
-            # Ordering by rating is the one thing this floor has to protect,
-            # and 200 does not protect it — see MIN_VOTE_COUNT_TOP_RATED.
-            # Caller-only, like watch_region above: the default follows the
-            # sort, and find_candidates()' last rung overrides it to bend the bar
-            # without giving up the ordering the user asked for.
-            "vote_count.gte": (
-                min_vote_count
-                if min_vote_count is not None
-                else MIN_VOTE_COUNT_TOP_RATED
-                if sort_by == "vote_average.desc"
-                else MIN_VOTE_COUNT
-            ),
         }
+        # No floor on the default sort: it already orders by vote count, so a
+        # low-vote row reaches the tail rather than the top, and on a narrow
+        # request the tail is the answer.
+        if sort_by == "vote_average.desc":
+            params["vote_count.gte"] = MIN_VOTE_COUNT_TOP_RATED[media_type]
+        elif sort_by == "newest":
+            params["vote_count.gte"] = MIN_VOTE_COUNT_NEWEST
 
         if watch_providers is not None:
             if not watch_providers:

@@ -110,11 +110,12 @@ the client resolves them to TMDB IDs and caches the mapping. Results are ordered
 or newest first when they ask for the newest (`newest`, which `discover` translates to
 the release date for a movie and the premiere date for a show);
 TMDB's own `popularity` is deliberately not offered, being a rolling trend metric that
-ranked a 4.0-rated title above The Dark Knight. A `vote_count` floor is always applied
-to `discover` and no caller can set it: it is derived from the sort, and is higher for
-the rating sort, which is the only one a low floor actually misorders. (`find_candidates()`'
-last rung drops the rating sort for a query too narrow to fill under it, which lowers
-the floor as a consequence — the sort is the only thing it sets.) Multiple cast or
+ranked a 4.0-rated title above The Dark Knight. `discover`'s `vote_count` floor follows
+the sort and no caller can set it. The default sort carries none: it already orders by
+vote count, so a low-vote title reaches the tail rather than the top. The rating sort
+carries `MIN_VOTE_COUNT_TOP_RATED` (50 votes for a movie, 100 for a show), without which
+a handful of perfect scores would lead it, and `newest` carries `MIN_VOTE_COUNT_NEWEST` (10), which keeps last
+week's releases and drops titles with almost no votes. Multiple cast or
 crew names mean *all* of them; multiple mood keywords mean *any*, because TMDB's tag
 data is far too sparse to survive an AND. Subscription queries ask for `flatrate` only,
 which TMDB does not hold a rental store's id to (see the comment in `discover()`); a
@@ -214,9 +215,8 @@ name TMDB could not resolve never reached the query, so it says nothing. Every r
 guarded the same way on its own constraint: a keyword TMDB doesn't carry, or a genre
 outside the media type's vocabulary (`horror` is a movie genre; TV has no equivalent),
 never filtered anything, so dropping it would re-send an identical query and claim a
-drop that never happened. The last rung is the rating sort itself, which carries a
-higher vote floor — a query too narrow to fill at that floor falls back to the default
-sort rather than answering short.
+drop that never happened. No rung lowers a vote floor: a rating query too narrow to fill
+at its floor widens what the user asked for, never the bar.
 
 Rungs **accumulate**: a wider query's rows are appended to the narrower query's, never
 substituted for them, so the titles that matched exactly survive being widened past.
@@ -308,9 +308,9 @@ nothing upstream; it is there so that if a set ever does arrive oversized, the t
 says so rather than silently excluding less than the gateway believes it does.
 
 `all_shown` therefore means this search found nothing new, never that TMDB ran out: the
-read can stop at `MAX_DISCOVER_PAGES` or at the paging budget, and every query is
-filtered by `tmdb.py`'s `MIN_VOTE_COUNT` — a floor the user never stated, which only
-the rating rung bends and only back to that same floor. The copy says exactly that.
+read can stop at `MAX_DISCOVER_PAGES` or at the paging budget, and the rating and
+`newest` sorts are filtered by a vote floor the user never stated. The copy says exactly
+that.
 
 ## Voice
 
