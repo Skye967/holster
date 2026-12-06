@@ -7,6 +7,7 @@ suite needs no TMDB_API_KEY and makes no network call.
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -776,6 +777,49 @@ def test_newest_sorts_by_the_media_types_own_release_date() -> None:
     assert movie["sort_by"] == "primary_release_date.desc"
     assert tv["sort_by"] == "first_air_date.desc"
     assert movie["vote_count.gte"] == tv["vote_count.gte"] == str(MIN_VOTE_COUNT_NEWEST)
+
+
+def test_released_since_bounds_the_media_types_own_release_date() -> None:
+    """A window, to the day, at the newest sort's floor: a few months of
+    releases unfloored is mostly titles nobody has rated."""
+    fake = FakeTMDB()
+    client = fake.client()
+    since = date(2026, 9, 4)
+    run(client.discover(media_type="movie", watch_region="US", released_since=since))
+    run(client.discover(media_type="tv", watch_region="US", released_since=since))
+    movie = fake.params_for("/discover/movie")
+    tv = fake.params_for("/discover/tv")
+    assert movie["primary_release_date.gte"] == tv["first_air_date.gte"] == "2026-09-04"
+    assert movie["vote_count.gte"] == tv["vote_count.gte"] == str(MIN_VOTE_COUNT_NEWEST)
+
+
+def test_released_since_keeps_the_rating_sorts_own_floor() -> None:
+    fake = FakeTMDB()
+    run(
+        fake.client().discover(
+            media_type="movie",
+            watch_region="US",
+            released_since=date(2026, 9, 4),
+            sort_by="vote_average.desc",
+        )
+    )
+    params = fake.params_for("/discover/movie")
+    assert params["vote_count.gte"] == str(MIN_VOTE_COUNT_TOP_RATED["movie"])
+
+
+def test_released_since_and_a_year_floor_cannot_both_be_passed() -> None:
+    """Both write the same parameter, so one would silently win."""
+    fake = FakeTMDB()
+    with pytest.raises(ValueError):
+        run(
+            fake.client().discover(
+                media_type="movie",
+                watch_region="US",
+                released_since=date(2026, 9, 4),
+                release_year_gte=2025,
+            )
+        )
+    assert fake.requests == []
 
 
 def test_mood_keywords_are_ored_so_a_mood_does_not_zero_the_query() -> None:

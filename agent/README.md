@@ -183,11 +183,13 @@ gets the second call — the rank call — with no tools and `RankResult` as its
 A lookup or an answer makes no rank call. A lookup answers with every title carrying that
 name — the film itself, and anything carrying it on, so "Star Wars" reaches the sequels
 too. The interpret call's system prompt carries today's date, the server's, so "this
-year" and "new" resolve against it rather than against the year the model believes it
-is. `search_catalog`'s arguments (`SearchArgs`) are `tmdb.discover()`'s creative
-parameters, with no `watch_region`/`watch_providers` field, so which services results
-come from is never the model's choice. What it can choose is whether the turn asks about
-subscriptions or about rentals (`monetization`). The search node runs
+year" and "last year" resolve against it rather than against the year the model believes
+it is. "New" and "recent" are not read against it: the model sets `recent`, and the
+search measures its window from the same server date. `search_catalog`'s arguments
+(`SearchArgs`) are `tmdb.discover()`'s creative parameters plus `recent`, with no
+`watch_region`/`watch_providers` field, so which services results come from is never the
+model's choice. What it can choose is whether the turn asks about subscriptions or about
+rentals (`monetization`). The search node runs
 `find_candidates()`, which calls `discover()` with those parameters plus the caller's
 real region, and the caller's real providers unless the message asked to rent — a rent
 turn has no provider list to filter on, and what a card claims about streaming is cut to
@@ -215,8 +217,22 @@ name TMDB could not resolve never reached the query, so it says nothing. Every r
 guarded the same way on its own constraint: a keyword TMDB doesn't carry, or a genre
 outside the media type's vocabulary (`horror` is a movie genre; TV has no equivalent),
 never filtered anything, so dropping it would re-send an identical query and claim a
-drop that never happened. No rung lowers a vote floor: a rating query too narrow to fill
-at its floor widens what the user asked for, never the bar.
+drop that never happened. No rung lowers the rating sort's floor: a rating query too
+narrow to fill at its floor widens what the user asked for, never the bar.
+
+A `recent` search reads a release-date window rather than a year, and where the year
+rung sits it widens that window a step at a time — the last 3 months, then 6, then 12,
+then none — rather than dropping it in one go, so the answer stays as recent as the
+catalog allows. A named year wins over `recent`, and the `newest` sort ignores it.
+`_window_start()` holds those rules, and `SearchArgs` clears `recent` beside either, so
+the interpreting line doesn't say "new" for them. Each step is a rung, recorded in
+`relaxed` as soon as its page 1 is in, and then pages toward the ceiling the way the
+query as asked does, under the same paging budget, so "show me more" reads down one
+window before the next. On the default sort a window carries the `newest` sort's 10-vote
+floor, and the floor goes with it: the last step orders by votes alone. On the rating
+sort the window keeps that sort's own floor at every step. The note says how far back
+the rest go — "Only the first 3 are from the last 3 months — the rest go back 6 months"
+— rather than that they miss the request, since "new" named no bound.
 
 Rungs **accumulate**: a wider query's rows are appended to the narrower query's, never
 substituted for them, so the titles that matched exactly survive being widened past.
@@ -309,8 +325,8 @@ says so rather than silently excluding less than the gateway believes it does.
 
 `all_shown` therefore means this search found nothing new, never that TMDB ran out: the
 read can stop at `MAX_DISCOVER_PAGES` or at the paging budget, and the rating and
-`newest` sorts are filtered by a vote floor the user never stated. The copy says exactly
-that.
+`newest` sorts, and a recent search's window, are filtered by a vote floor the user never
+stated. The copy says exactly that.
 
 ## Voice
 

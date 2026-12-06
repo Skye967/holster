@@ -66,13 +66,13 @@ import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal, cast
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import SystemMessage
 from langchain_core.prompts import ChatPromptTemplate, PromptTemplate
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from holster_catalog.tmdb import (
     MOVIE_GENRES,
@@ -101,8 +101,9 @@ LIMIT_MAX = 20
 
 
 # search_catalog's arguments and find_candidates()' input — tmdb.discover()'s
-# creative parameters, none of its identity parameters, plus limit, which sizes
-# the pick list, and reply, what the assistant says while the search runs.
+# creative parameters, none of its identity parameters, plus recent, which
+# find_candidates() turns into a release-date window, limit, which sizes the
+# pick list, and reply, what the assistant says while the search runs.
 # watch_region and watch_providers are deliberately absent: which services a
 # query filters on is never the model's to set. The search node reads them from
 # TurnContext, which no tool schema shows.
@@ -183,17 +184,28 @@ class SearchArgs(BaseModel):
     release_year_lte: int | None = Field(
         default=None, ge=1900, le=2100, description="Latest year."
     )
+    recent: bool = Field(
+        default=False,
+        description=(
+            "True when the user asks for new or recent titles and names no year "
+            "— 'new movies', 'anything recent', 'the best new shows'. The search "
+            "starts from the last few months and widens on its own. False when a "
+            "year is named ('this year', 'from 2025', 'the 90s' — a year range) "
+            "and for the newest, the latest or what just came out, which is "
+            "sort_by 'newest'."
+        ),
+    )
     sort_by: DiscoverSort = Field(
         default="vote_count.desc",
         description=(
             "'vote_average.desc' only when the user asks for the best, the "
-            "highest rated, or the critically acclaimed — but not of new or "
-            "this year's titles, which have not had time to collect the votes "
-            "a rating needs: 'the best new …' is 'vote_count.desc' with a "
-            "current-year range. "
+            "highest rated, or the critically acclaimed, the best of a past "
+            "year included, last year too — but not of new, recent or this "
+            "year's titles, which have not had time to collect the votes a "
+            "rating needs: 'the best new …' is 'vote_count.desc' with recent. "
             "'newest' only when the user asks for the newest, the latest, or "
-            "what just came out. 'recent', 'this year' and 'new' alone are a "
-            "year range on the default sort. "
+            "what just came out. 'new' and 'recent' alone set recent on the "
+            "default sort; 'this year' is a year range on it. "
             "'vote_count.desc' — the most watched — for everything else, "
             "including 'popular', 'famous' and 'what's good'."
         ),
@@ -273,6 +285,17 @@ class SearchArgs(BaseModel):
             return min(max(value, 1900), 2100)
         return value
 
+    # _window_start already ignores recent beside dates the request names
+    # (_dates_named). Cleared here too because the model sets recent beside
+    # "newest" on "what just came out", and the gateway's interpreting line
+    # reads recent, so the rule is held here rather than left to the prompt.
+    # Cleared, not rejected: the rest of the search is still the one asked for.
+    @model_validator(mode="after")
+    def _recent_only_without_dates(self) -> SearchArgs:
+        if self.recent and _dates_named(self):
+            self.recent = False
+        return self
+
 
 # RankedPick.blurb's description repeats the blurb rule in _RANK_SYSTEM_PROMPT;
 # both reach the rank call, so a wording change belongs in both.
@@ -329,7 +352,20 @@ class CatalogToolError(Exception):
 # and crew: a named person is the request itself, not a filter on it, so
 # padding two genuine matches with three unrelated films buys a count and
 # loses the answer.
-RelaxedConstraint = Literal["keywords", "runtime", "year", "genres"]
+#
+# The three window values are the steps of a recent search's release-date
+# window, each naming the window that step dropped; _WINDOW_STEPS lists them in
+# order. They sit where "year" does, and a search records one or the other,
+# never both: SearchArgs clears recent when a year bound is set.
+RelaxedConstraint = Literal[
+    "keywords",
+    "runtime",
+    "year",
+    "last_3_months",
+    "last_6_months",
+    "last_year",
+    "genres",
+]
 
 # A recommendation list aims for RESULT_FLOOR..RESULT_CEILING titles. The
 # ceiling is what paging reads toward and what the picks are cut to; the floor
@@ -349,9 +385,10 @@ RESULT_CEILING = 10
 #
 # 500 rows is far past a guest's reach (gateway/chat.go's
 # defaultGuestTurnCap turns of at most RESULT_CEILING cards). An account's set
-# has no cap at all, so this is a ceiling on the read rather than a claim about
-# the set. What keeps a pathological query from spending the whole ladder
-# budget here is PAGING_BUDGET_SECONDS, not this number.
+# has no cap at all, so this is a ceiling on each paging read — the query as
+# asked and each window step — rather than a claim about the set. What keeps a
+# pathological query from spending the whole ladder budget here is
+# PAGING_BUDGET_SECONDS, not this number.
 MAX_DISCOVER_PAGES = 25
 
 # Pages after the first are fetched this many at a time, so a deep "show me
@@ -367,6 +404,59 @@ MAX_DISCOVER_PAGES = 25
 # At least 1. A zero-width batch awaits nothing, so the loop would spin without
 # ever yielding to its own deadline.
 DISCOVER_BATCH_PAGES = 3
+
+# A recent search's release-date window, in days back from today: the query as
+# asked reads the first, and each step of _WINDOW_STEPS widens to the next,
+# then to no window at all. _relaxed_note's "the last 3 months" and
+# _WINDOW_REACH name these spans, so a change here changes them too.
+RECENT_WINDOW_DAYS = (91, 182, 365)
+
+# What each widening step of the window records in `relaxed`: the window it
+# dropped. One per entry of RECENT_WINDOW_DAYS, in the same order.
+_WINDOW_STEPS: tuple[RelaxedConstraint, ...] = (
+    "last_3_months",
+    "last_6_months",
+    "last_year",
+)
+
+# How far back the rest of a recent search's results reach, keyed on the widest
+# window step it took.
+_WINDOW_REACH = {
+    "last_3_months": "6 months",
+    "last_6_months": "a year",
+    "last_year": "further",
+}
+
+
+def _dates_named(args: SearchArgs) -> bool:
+    """The request already says which dates it wants: a year bound, or the
+    newest sort, which orders by date. recent means nothing beside either."""
+    return (
+        args.sort_by == "newest"
+        or args.release_year_gte is not None
+        or args.release_year_lte is not None
+    )
+
+
+def _window_start(args: SearchArgs, relaxed: Sequence[str], today: date) -> date | None:
+    """The first release date a search reads, or None for no window. The
+    window is rebuilt from ``args``, ``relaxed`` and ``today``, so no date is
+    stored or sent.
+
+    None unless ``args.recent``. A year bound wins over it: the user named the
+    years. The newest sort ignores it: that sort already orders by date.
+    Otherwise the widest window step recorded in ``relaxed`` sets the start —
+    the widest, not a count, so a repeated or reordered value reads the same."""
+    if not args.recent or _dates_named(args):
+        return None
+    widest = max(
+        (_WINDOW_STEPS.index(r) + 1 for r in relaxed if r in _WINDOW_STEPS),
+        default=0,
+    )
+    if widest >= len(RECENT_WINDOW_DAYS):
+        return None
+    return today - timedelta(days=RECENT_WINDOW_DAYS[widest])
+
 
 # The causes a search can end on, _empty_cause's three. A lookup has the fourth.
 SearchCause = Literal["nothing_matched", "all_shown", "all_judged"]
@@ -439,6 +529,9 @@ _RELAXED_LABELS = {
     "year": "the year",
     "keywords": "the mood",
     "genres": "the genre",
+    "last_3_months": "the release date",
+    "last_6_months": "the release date",
+    "last_year": "the release date",
 }
 
 
@@ -456,8 +549,9 @@ def _human_join(items: Sequence[str]) -> str:
 def _relaxed_labels(relaxed: Sequence[str]) -> str:
     """What the ladder dropped, in the caller's words. _relaxed_note and
     _nothing_found_message both read it, so the two can't describe the same
-    relaxation differently."""
-    return _human_join([_RELAXED_LABELS.get(r, r) for r in relaxed])
+    relaxation differently. Deduped, because the window steps share one
+    label."""
+    return _human_join(list(dict.fromkeys(_RELAXED_LABELS.get(r, r) for r in relaxed)))
 
 
 def _title_not_found_message(title: str) -> str:
@@ -503,8 +597,9 @@ def _nothing_found_message(
     if cause == "all_shown":
         # "everything I found", not "everything there is": the read can stop at
         # the page ceiling, the clock, or a failed call, and the rating and
-        # newest sorts are filtered by a vote floor the user never stated
-        # (tmdb.py's MIN_VOTE_COUNT_TOP_RATED and MIN_VOTE_COUNT_NEWEST). What
+        # newest sorts, and a recent search's window, are filtered by a vote
+        # floor the user never stated (tmdb.py's MIN_VOTE_COUNT_TOP_RATED and
+        # MIN_VOTE_COUNT_NEWEST). What
         # this search got to is the most it can claim.
         return (
             "I've already shown you everything I found for that. Try "
@@ -536,9 +631,25 @@ def _relaxed_note(relaxed: Sequence[str], exact_matches: int, total: int) -> str
     a query can be widened because the exact matches were all shown on an
     earlier turn, and telling that user nothing matched their request
     contradicts the results they are still scrolled past.
+
+    A search widened only by its window says how far back the rest go rather
+    than that they miss the request: "new" names no bound, and the three
+    months are this code's.
     """
     if not relaxed or exact_matches >= total:
         return ""
+    if all(r in _WINDOW_STEPS for r in relaxed):
+        reach = _WINDOW_REACH[relaxed[-1]]
+        if exact_matches == 0:
+            return f"Nothing new left from the last 3 months, so these go back {reach}."
+        if exact_matches == 1:
+            return (
+                f"Only the first is from the last 3 months — the rest go back {reach}."
+            )
+        return (
+            f"Only the first {exact_matches} are from the last 3 months — the "
+            f"rest go back {reach}."
+        )
     labels = _relaxed_labels(relaxed)
     if exact_matches == 0:
         return f"Nothing left that matches exactly, so I widened past {labels}."
@@ -1240,6 +1351,7 @@ async def find_candidates(
     watch_providers: list[int],
     verdicts: list[TitleVerdict],
     shown: list[TitleRef],
+    today: date,
 ) -> Candidates:
     """The deterministic TMDB step of a search: page the query, widen it
     below the floor, exclude what the user judged or was shown, and resolve
@@ -1304,6 +1416,13 @@ async def find_candidates(
     the first rung that fires, because one widened page is twenty rows.
     (agent/README.md walks the whole ladder.)
 
+    A ``recent`` search reads a release-date window measured back from
+    ``today`` (_window_start), and where the year rung sits it widens that
+    window a step at a time: 3 months, then 6, then 12, then none. Each step is
+    a rung, recorded in ``relaxed`` as soon as its page 1 is absorbed, and then
+    pages toward ``limit`` the way the query as asked does, under the same
+    paging budget — so "show me more" reads down one window before the next.
+
     Raises tmdb.TMDBError/TMDBUnavailable from page 1 unwrapped; a failure
     while widening keeps the rows already in hand instead, and the taste step
     degrades to a missing hint. A bare ValueError means the *caller* passed
@@ -1326,6 +1445,7 @@ async def find_candidates(
     release_year_lte = args.release_year_lte
     keywords = args.keywords
     genres = args.genres
+    released_since = _window_start(args, [], today)
 
     # Never a rung: the ladder widens a subscription query but never converts
     # it into a rent one, which would answer a question the user did not ask.
@@ -1348,6 +1468,7 @@ async def find_candidates(
             max_runtime_minutes=max_runtime_minutes,
             release_year_gte=release_year_gte,
             release_year_lte=release_year_lte,
+            released_since=released_since,
             sort_by=args.sort_by,
             page=page,
         )
@@ -1416,10 +1537,18 @@ async def find_candidates(
             rung_of[c["tmdb_id"]] = rung
             candidates.append(c)
 
-    async def page_the_query() -> None:
-        """Read the query as asked past page 1, toward ``limit``. A failed call
+    async def page_rung(rung: int) -> None:
+        """Read the current query past page 1, toward ``limit``, absorbing
+        under ``rung`` — the query as asked, or a window step. A failed call
         does not return: it propagates to the ladder's own handler, which keeps
         the pages already absorbed."""
+        # Before any task is created: past the deadline, timeout_at only fires
+        # at the next yield, by which time a batch's requests have started.
+        if asyncio.get_running_loop().time() >= paging_deadline:
+            logger.warning(
+                "catalog paging budget spent, %d candidates in hand", len(candidates)
+            )
+            return
         exhausted = False
         page = 2
         try:
@@ -1446,7 +1575,7 @@ async def find_candidates(
                     try:
                         for task in tasks:
                             page_rows = await task
-                            absorb(page_rows, 0)
+                            absorb(page_rows, rung)
                             if len(page_rows) < PAGE_SIZE:
                                 exhausted = True
                             # Checked per page: a met ceiling means the rest of
@@ -1494,7 +1623,7 @@ async def find_candidates(
             # `results`, so an over-fetched page inside a batch reads as short
             # rather than failing the batch it is in.
             if len(rows) == PAGE_SIZE:
-                await page_the_query()
+                await page_rung(0)
 
             # Adding a rung, in order: guard on the field's own falsy value
             # (`is not None` for an int, truthiness for a list) *and* on the
@@ -1522,6 +1651,23 @@ async def find_candidates(
                 release_year_gte = release_year_lte = None
                 absorb(await discover(), len(relaxed) + 1)
                 relaxed.append("year")
+
+            # A recent search's window widens a step at a time rather than
+            # being dropped like a year, so the answer stays as recent as the
+            # catalog allows. Each step pages like the query as asked. It is
+            # recorded before it pages, so a TMDB failure during its pages,
+            # which ends the ladder, still leaves the step in `relaxed` and
+            # the note says how far back the search went.
+            for step in _WINDOW_STEPS:
+                if released_since is None or not thin():
+                    break
+                released_since = _window_start(args, [*relaxed, step], today)
+                rung = len(relaxed) + 1
+                step_rows = await discover()
+                absorb(step_rows, rung)
+                relaxed.append(step)
+                if len(step_rows) == PAGE_SIZE:
+                    await page_rung(rung)
 
             # Genre bends only while an actor or director still says what this search
             # is about. "A horror movie" widened to "any movie" answers a different
@@ -1794,12 +1940,14 @@ _INTERPRET_SYSTEM_PROMPT = PromptTemplate.from_template(
         "You turn a request for a movie or TV show into search parameters for a "
         "streaming catalog. Extract media type, mood/theme keywords, genres, "
         "exclusions, a runtime ceiling, a year range, cast/crew names, and how "
-        "many results to return. 'This year', 'last year', 'recent' and 'new' "
-        "each set a year range, read against today's date, given after these "
-        "instructions: 'new' and 'this year' are the current year alone. "
-        "Asked for the best of those, sort by 'vote_count.desc', never "
-        "'vote_average.desc': a title that new has not had time to collect "
-        "the votes a rating needs. "
+        "many results to return. 'New' and 'recent', with no year named, set "
+        "recent, never a year range: the search picks the window. 'This year' "
+        "and 'last year' set a year range, read against today's date, given "
+        "after these instructions: 'this year' is the current year alone, "
+        "'last year' the previous year alone. Asked for the best of new, recent "
+        "or this year's titles, sort by 'vote_count.desc', never "
+        "'vote_average.desc': a title that new has not had time to collect the "
+        "votes a rating needs. "
         "Never name a specific film or show yourself — "
         "you are describing what to search for, not recalling titles from "
         "memory. Leave a field empty when the message does not mention it, "
@@ -1926,12 +2074,14 @@ def _interpret_system_message(
     json.dumps, like _with_taste: a provider *name* cannot forge a section
     break here.
 
-    ``today`` is what "this year" and "new" resolve against, where the model
-    would otherwise use the year it believes it is. In the system message for
-    the same reason as the names. The server's date, not the user's: the
+    ``today`` is what "this year" and "last year" resolve against, where the
+    model would otherwise use the year it believes it is. In the system message
+    for the same reason as the names. The server's date, not the user's: the
     gateway sends no timezone, so around New Year a turn can resolve to the
     year before or after the user's. Not in the rank or outcome prompts —
-    neither picks a year.
+    neither picks a year. "New" is not read against it: the model sets
+    SearchArgs.recent, and find_candidates() measures the window from the
+    date the search node passes it.
     """
     names = json.dumps(provider_names)
     return SystemMessage(

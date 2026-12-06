@@ -228,6 +228,7 @@ async def search(state: TurnState, runtime: Runtime[TurnContext]) -> TurnState:
         watch_providers=context.watch_providers,
         verdicts=context.verdicts,
         shown=context.shown,
+        today=date.today(),
     )
     return {"found": found}
 

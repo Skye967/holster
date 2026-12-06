@@ -89,6 +89,9 @@ class Case(BaseModel):
             # One field through the schema's own validators, on an instance built
             # without the fields this case leaves out, which is sound while no
             # validator reads another field (a model validator, or info.data).
+            # SearchArgs' one model validator does: it clears recent beside a
+            # year bound or the newest sort. The probe holds neither, so a case
+            # naming recent true with either passes here and can never match.
             # Strict, and compared after: a value they would reject, coerce, clamp
             # or rewrite can never equal what the model's parsed reply holds.
             probe = schema.model_construct()

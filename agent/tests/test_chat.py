@@ -109,6 +109,8 @@ def test_intent_event_carries_every_search_field() -> None:
         "max_runtime_minutes": 90,
         "release_year_gte": 1990,
         "release_year_lte": 1999,
+        # False: SearchArgs clears recent beside a year bound.
+        "recent": False,
         "sort_by": "vote_average.desc",
         "monetization": "rent",
         "limit": 5,
@@ -478,6 +480,7 @@ _INTENT = {
     "without_genres": [],
     "cast": [],
     "crew": [],
+    "recent": False,
     "sort_by": "vote_count.desc",
     "monetization": "subscription",
     "limit": 10,

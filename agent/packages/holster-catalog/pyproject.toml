@@ -1,6 +1,6 @@
 [project]
 name = "holster-catalog"
-version = "0.3.0"
+version = "0.4.0"
 description = "Holster's catalog core — the TMDB client and the agent over it"
 readme = "README.md"
 requires-python = ">=3.13"

@@ -40,6 +40,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable
+from datetime import date
 from typing import Any, Literal, NoReturn, TypedDict, cast
 
 import httpx2
@@ -66,7 +67,8 @@ MIN_VOTE_COUNT_TOP_RATED: dict[MediaType, int] = {"movie": 50, "tv": 100}
 
 # The newest sort orders by release date, so with no floor its top mixes in titles
 # nobody has voted on. Ten keeps last week's releases and drops titles with almost
-# no votes.
+# no votes. discover()'s released_since window carries it too on the default sort:
+# a few months of releases, unfloored, is mostly titles nobody has rated yet.
 MIN_VOTE_COUNT_NEWEST = 10
 
 # TMDB's fixed page size for every list endpoint. Callers read it to tell
@@ -630,6 +632,7 @@ class TMDBClient:
         max_runtime_minutes: int | None = None,
         release_year_gte: int | None = None,
         release_year_lte: int | None = None,
+        released_since: date | None = None,
         sort_by: DiscoverSort = "vote_count.desc",
         monetization: Monetization = "subscription",
         page: int = 1,
@@ -652,10 +655,16 @@ class TMDBClient:
         rents a title is a different question from where it can be rented.
         Passing both raises rather than quietly emitting a query that means
         neither.
+
+        ``released_since`` is a release-date lower bound to the day, and takes
+        the newest sort's vote floor on the default sort. It and
+        ``release_year_gte`` write the same parameter, so passing both raises.
         """
         _validate_media_type(media_type)
         _validate_region(watch_region)
         _validate_page(page)
+        if released_since is not None and release_year_gte is not None:
+            raise ValueError("pass released_since or release_year_gte, not both")
 
         date_field = (
             "primary_release_date" if media_type == "movie" else "first_air_date"
@@ -667,12 +676,12 @@ class TMDBClient:
             "language": LANGUAGE,
             "page": page,
         }
-        # No floor on the default sort: it already orders by vote count, so a
-        # low-vote row reaches the tail rather than the top, and on a narrow
-        # request the tail is the answer.
+        # No floor on the default sort without a window: it already orders by
+        # vote count, so a low-vote row reaches the tail rather than the top, and
+        # on a narrow request the tail is the answer.
         if sort_by == "vote_average.desc":
             params["vote_count.gte"] = MIN_VOTE_COUNT_TOP_RATED[media_type]
-        elif sort_by == "newest":
+        elif sort_by == "newest" or released_since is not None:
             params["vote_count.gte"] = MIN_VOTE_COUNT_NEWEST
 
         if watch_providers is not None:
@@ -744,6 +753,8 @@ class TMDBClient:
         if release_year_gte is not None:
             _validate_year(release_year_gte)
             params[f"{date_field}.gte"] = f"{release_year_gte}-01-01"
+        if released_since is not None:
+            params[f"{date_field}.gte"] = released_since.isoformat()
         if release_year_lte is not None:
             _validate_year(release_year_lte)
             params[f"{date_field}.lte"] = f"{release_year_lte}-12-31"

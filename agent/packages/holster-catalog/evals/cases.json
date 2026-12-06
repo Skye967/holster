@@ -151,24 +151,52 @@
     "id": "best-new-is-vote-count",
     "message": "the best new movies",
     "tool": "search_catalog",
-    "args": {"media_type": "movie", "sort_by": "vote_count.desc"}
+    "args": {"media_type": "movie", "sort_by": "vote_count.desc", "recent": true}
+  },
+  {
+    "id": "new-is-recent",
+    "message": "any new horror movies?",
+    "tool": "search_catalog",
+    "args": {
+      "media_type": "movie",
+      "genres": ["horror"],
+      "recent": true,
+      "release_year_gte": null
+    }
+  },
+  {
+    "id": "this-year-is-not-recent",
+    "message": "good movies from this year",
+    "tool": "search_catalog",
+    "args": {"media_type": "movie", "recent": false}
+  },
+  {
+    "id": "more-carries-recent-forward",
+    "message": "show me more",
+    "history": [
+      {"role": "user", "text": "new horror movies"},
+      {"role": "assistant", "text": "Suggested: Weapons, Bring Her Back, Sinners"}
+    ],
+    "tool": "search_catalog",
+    "args": {"media_type": "movie", "recent": true}
   },
   {
     "id": "best-of-a-past-year",
-    "message": "best shows from 2025",
+    "message": "best shows from last year",
     "tool": "search_catalog",
-    "args": {
-      "media_type": "tv",
-      "sort_by": "vote_average.desc",
-      "release_year_gte": 2025,
-      "release_year_lte": 2025
-    }
+    "args": {"media_type": "tv", "sort_by": "vote_average.desc", "recent": false}
+  },
+  {
+    "id": "named-year-is-a-range",
+    "message": "shows from 2025",
+    "tool": "search_catalog",
+    "args": {"media_type": "tv", "release_year_gte": 2025, "release_year_lte": 2025}
   },
   {
     "id": "just-came-out-is-newest",
     "message": "what just came out on tv?",
     "tool": "search_catalog",
-    "args": {"media_type": "tv", "sort_by": "newest"}
+    "args": {"media_type": "tv", "sort_by": "newest", "recent": false}
   },
   {
     "id": "popular-is-vote-count",

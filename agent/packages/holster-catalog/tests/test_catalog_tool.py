@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, get_args
 from unittest.mock import AsyncMock
 
@@ -57,6 +57,7 @@ from holster_catalog.catalog_tool import (
     _relaxed_note,
     _title_not_found_message,
     _valid_picks,
+    _window_start,
     _with_target_count,
     _with_taste,
     enrich_known_title,
@@ -112,6 +113,10 @@ def rank_must_not_run(reason: str) -> Ranker:
     return fake_rank
 
 
+# The date every search here is measured from, so a window's bounds are fixed.
+TODAY = date(2026, 12, 4)
+
+
 @dataclass
 class _Outcome(CatalogResult):
     """A search_turn result plus why it is empty: what the graph hands its compose
@@ -130,6 +135,7 @@ async def search_turn(
     rank_model: Ranker,
     verdicts: list[TitleVerdict] | None = None,
     shown: list[TitleRef] | None = None,
+    today: date = TODAY,
 ) -> _Outcome:
     """A turn's catalog path with plain async functions where the graph's two
     model calls go: the interpret call's arguments, then either
@@ -155,6 +161,7 @@ async def search_turn(
         watch_providers=watch_providers,
         verdicts=verdicts or [],
         shown=shown or [],
+        today=today,
     )
     if not found.candidates:
         return _Outcome(picks=[], relaxed=found.relaxed, cause=_empty_cause(found))
@@ -3137,6 +3144,7 @@ def test_the_rank_call_reads_the_candidate_list_last() -> None:
             watch_providers=[8],
             verdicts=[],
             shown=[],
+            today=TODAY,
         )
     )
     found.taste = ["Heat (1995)"]
@@ -3166,6 +3174,7 @@ def test_a_newest_search_tells_the_rank_call_to_prefer_the_newest() -> None:
                 watch_providers=[8],
                 verdicts=[],
                 shown=[],
+                today=TODAY,
             )
         )
         return _rank_content("the newest", found).split("\n\nCandidates:\n")[0]
@@ -3687,3 +3696,299 @@ def test_every_outcome_cause_has_a_duty_in_the_prompt() -> None:
         # to occur in another duty's prose would otherwise pass with no duty
         # of its own.
         assert f"{cause}:" in _OUTCOME_SYSTEM_PROMPT
+
+
+# --- A recent search's window -----------------------------------------------
+
+
+def _days_back(days: int) -> str:
+    return (TODAY - timedelta(days=days)).isoformat()
+
+
+def _windowed_tmdb(
+    by_window: dict[int | None, list[list[int]]],
+    *,
+    slow_after: tuple[int, int] | None = None,
+) -> tuple[TMDBClient, list[dict[str, str]]]:
+    """A discover endpoint that answers by window and page: the key is how many
+    days back the request's date bound reaches (None for no bound), the value
+    that window's pages of ids. Past its last page a window answers empty, as
+    TMDB does. ``slow_after`` is a (days, page) from which that window outlasts
+    any budget. Returns the client and every discover request's params, in
+    order."""
+    seen: list[dict[str, str]] = []
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if "/discover/" not in request.url.path:
+            return httpx2.Response(200, json={"results": []})
+        params = dict(request.url.params)
+        seen.append(params)
+        gte = params.get("primary_release_date.gte")
+        days = (TODAY - date.fromisoformat(gte)).days if gte else None
+        page = int(params["page"])
+        if slow_after is not None and days == slow_after[0] and page >= slow_after[1]:
+            await asyncio.sleep(30)
+        pages = by_window.get(days, [])
+        ids = pages[page - 1] if page <= len(pages) else []
+        return httpx2.Response(200, json=_page(*ids))
+
+    return TMDBClient("t", transport=httpx2.MockTransport(handler)), seen
+
+
+def _find_recent(
+    client: TMDBClient,
+    *,
+    shown: Sequence[int] = (),
+    **intent: Any,
+) -> Any:
+    return asyncio.run(
+        asyncio.wait_for(
+            find_candidates(
+                make_intent(recent=True, **intent),
+                client=client,
+                watch_region="US",
+                watch_providers=[8],
+                verdicts=[],
+                shown=[TitleRef(tmdb_id=i, media_type="movie") for i in shown],
+                today=TODAY,
+            ),
+            timeout=10,
+        )
+    )
+
+
+_FULL_A = list(range(101, 101 + PAGE_SIZE))
+_FULL_B = list(range(201, 201 + PAGE_SIZE))
+
+
+def test_a_recent_search_reads_the_last_3_months_at_the_newest_floor() -> None:
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/discover/movie", _page(*_FULL_A))
+    client = fake_tmdb.client()
+
+    for media_type in get_args(tmdb.MediaType):
+        run(
+            find_candidates(
+                SearchArgs(media_type=media_type, recent=True, limit=1),
+                client=client,
+                watch_region="US",
+                watch_providers=[8],
+                verdicts=[],
+                shown=[],
+                today=TODAY,
+            )
+        )
+
+    movie = fake_tmdb.params_for("/discover/movie")
+    tv = fake_tmdb.params_for("/discover/tv")
+    assert movie["primary_release_date.gte"] == _days_back(91)
+    assert tv["first_air_date.gte"] == _days_back(91)
+    assert movie["vote_count.gte"] == tv["vote_count.gte"] == "10"
+
+
+def test_a_thin_window_steps_back_to_6_then_12_months_then_none() -> None:
+    client, seen = _windowed_tmdb(
+        {91: [[101]], 182: [[201]], 365: [[301]], None: [[401, 402]]}
+    )
+
+    found = _find_recent(client)
+
+    assert found.relaxed == ["last_3_months", "last_6_months", "last_year"]
+    assert [p.get("primary_release_date.gte") for p in seen] == [
+        _days_back(91),
+        _days_back(182),
+        _days_back(365),
+        None,
+    ]
+    # The floor goes with the window: the default sort orders by votes.
+    assert "vote_count.gte" not in seen[-1]
+    assert found.rung_of == {101: 0, 201: 1, 301: 2, 401: 3, 402: 3}
+
+
+def test_a_window_already_on_screen_widens_that_turn() -> None:
+    """A "show me more" that has seen the whole 3-month window reads its next
+    pages, finds them empty, and steps back rather than answering with
+    nothing."""
+    client, seen = _windowed_tmdb({91: [_FULL_A], 182: [[201, 202, 203, 204, 205]]})
+
+    found = _find_recent(client, shown=_FULL_A)
+
+    assert found.relaxed == ["last_3_months"]
+    assert [c["tmdb_id"] for c in found.candidates] == [201, 202, 203, 204, 205]
+    assert any(
+        p["page"] == "2"
+        for p in seen
+        if p.get("primary_release_date.gte") == _days_back(91)
+    )
+
+
+def test_a_step_reads_down_its_own_pages_before_the_next_step() -> None:
+    """So "show me more" walks back through six months before reaching
+    twelve."""
+    client, seen = _windowed_tmdb(
+        {91: [[101, 102]], 182: [_FULL_B, [301, 302, 303, 304, 305]], 365: [[401]]}
+    )
+
+    found = _find_recent(client, shown=_FULL_B)
+
+    assert found.relaxed == ["last_3_months"]
+    assert [c["tmdb_id"] for c in found.candidates] == [
+        101,
+        102,
+        301,
+        302,
+        303,
+        304,
+        305,
+    ]
+    assert found.rung_of[301] == 1
+    assert all(p.get("primary_release_date.gte") != _days_back(365) for p in seen)
+
+
+def test_a_deadline_while_a_step_pages_still_records_the_step() -> None:
+    """The ladder's own deadline, which in production the paging budget always
+    beats; patched here so it lands inside a step's page 2."""
+    client, _ = _windowed_tmdb(
+        {91: [[101]], 182: [_FULL_B, [301]]}, slow_after=(182, 2)
+    )
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(catalog_tool, "PAGING_BUDGET_SECONDS", 10.0)
+        mp.setattr(catalog_tool, "LADDER_BUDGET_SECONDS", 0.2)
+        found = _find_recent(client, shown=_FULL_B)
+
+    assert found.relaxed == ["last_3_months"]
+    assert [c["tmdb_id"] for c in found.candidates] == [101]
+
+
+def test_a_spent_paging_budget_still_lets_the_window_step_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(catalog_tool, "PAGING_BUDGET_SECONDS", -1.0)
+    client, seen = _windowed_tmdb(
+        {91: [_FULL_A, [111]], 182: [_FULL_B, [211]], 365: [[301, 302, 303, 304, 305]]}
+    )
+
+    found = _find_recent(client, shown=[*_FULL_A, *_FULL_B])
+
+    assert found.relaxed == ["last_3_months", "last_6_months"]
+    assert [c["tmdb_id"] for c in found.candidates] == [301, 302, 303, 304, 305]
+    assert all(p["page"] == "1" for p in seen)
+
+
+def test_the_other_rungs_run_inside_the_3_month_window() -> None:
+    client, seen = _windowed_tmdb({91: [[101]], 182: [[201]], 365: [[301, 302, 303]]})
+
+    found = _find_recent(client, max_runtime_minutes=90)
+
+    assert found.relaxed == ["runtime", "last_3_months", "last_6_months"]
+    assert seen[1].get("primary_release_date.gte") == _days_back(91)
+    assert "with_runtime.lte" not in seen[1]
+
+
+def test_a_year_bound_wins_over_recent() -> None:
+    client, seen = _windowed_tmdb({})
+
+    found = _find_recent(client, release_year_gte=2025, release_year_lte=2025)
+
+    assert found.relaxed == ["year"]
+    assert seen[0]["primary_release_date.gte"] == "2025-01-01"
+    assert "vote_count.gte" not in seen[0]
+
+
+def test_the_newest_sort_ignores_recent() -> None:
+    client, seen = _windowed_tmdb({})
+
+    found = _find_recent(client, sort_by="newest")
+
+    assert found.relaxed == []
+    assert all("primary_release_date.gte" not in p for p in seen)
+
+
+def test_recent_is_cleared_where_the_request_already_says_its_dates() -> None:
+    """A named year is the dates asked for, and the newest sort orders by date;
+    recent beside either would put "new" in the interpreting line for a
+    request that did not say it."""
+    assert not make_intent(recent=True, sort_by="newest").recent
+    assert not make_intent(recent=True, release_year_gte=2025).recent
+    assert not make_intent(recent=True, release_year_lte=1999).recent
+    assert make_intent(recent=True, sort_by="vote_average.desc").recent
+
+
+def test_window_start_rules() -> None:
+    recent = make_intent(recent=True)
+    assert _window_start(recent, [], TODAY) == TODAY - timedelta(days=91)
+    assert _window_start(recent, ["keywords"], TODAY) == TODAY - timedelta(days=91)
+    assert _window_start(recent, ["last_3_months"], TODAY) == TODAY - timedelta(
+        days=182
+    )
+    assert _window_start(
+        recent, ["runtime", "last_3_months", "last_6_months"], TODAY
+    ) == TODAY - timedelta(days=365)
+    assert (
+        _window_start(recent, ["last_3_months", "last_6_months", "last_year"], TODAY)
+        is None
+    )
+    assert _window_start(make_intent(), [], TODAY) is None
+    # model_construct skips SearchArgs' own clearing of recent, so these test
+    # _window_start's rules rather than the validator's.
+    newest = SearchArgs.model_construct(
+        media_type="movie", recent=True, sort_by="newest"
+    )
+    assert _window_start(newest, [], TODAY) is None
+    dated = SearchArgs.model_construct(
+        media_type="movie", recent=True, release_year_lte=2020
+    )
+    assert _window_start(dated, [], TODAY) is None
+
+
+def test_window_start_reads_the_widest_step_not_how_many() -> None:
+    """``relaxed`` can come back from outside, repeated or out of order."""
+    recent = make_intent(recent=True)
+    assert _window_start(recent, ["last_3_months", "last_3_months"], TODAY) == (
+        TODAY - timedelta(days=182)
+    )
+    assert _window_start(recent, ["last_6_months", "last_3_months"], TODAY) == (
+        TODAY - timedelta(days=365)
+    )
+
+
+@pytest.mark.parametrize(
+    ("relaxed", "reach"),
+    [
+        (["last_3_months"], "6 months"),
+        (["last_3_months", "last_6_months"], "a year"),
+        (["last_3_months", "last_6_months", "last_year"], "further"),
+    ],
+)
+def test_relaxed_note_says_how_far_back_a_window_went(
+    relaxed: list[RelaxedConstraint], reach: str
+) -> None:
+    assert _relaxed_note(relaxed, exact_matches=3, total=10) == (
+        f"Only the first 3 are from the last 3 months — the rest go back {reach}."
+    )
+    assert _relaxed_note(relaxed, exact_matches=1, total=10) == (
+        f"Only the first is from the last 3 months — the rest go back {reach}."
+    )
+    assert _relaxed_note(relaxed, exact_matches=0, total=10) == (
+        f"Nothing new left from the last 3 months, so these go back {reach}."
+    )
+
+
+def test_a_window_beside_another_rung_joins_the_widened_sentence() -> None:
+    note = _relaxed_note(
+        ["runtime", "last_3_months", "last_6_months"], exact_matches=2, total=5
+    )
+    assert note == (
+        "Only the first 2 match exactly what you asked for — I widened past how "
+        "long and the release date."
+    )
+
+
+def test_nothing_found_names_the_window_once() -> None:
+    assert _nothing_found_message(
+        "nothing_matched", ["last_3_months", "last_6_months", "last_year"]
+    ) == (
+        "Nothing matched, even after loosening the release date. Try a "
+        "different request."
+    )
