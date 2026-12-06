@@ -1407,6 +1407,9 @@ func interpretingLine(intent agentIntent, providerNames []string) string {
 	if len(intent.Genres) > 0 {
 		subject = strings.Join(intent.Genres, "/") + " " + kind
 	}
+	if intent.Recent {
+		subject = "new " + subject
+	}
 	renting := intent.Monetization == "rent"
 
 	var clauses []string
@@ -1656,6 +1659,10 @@ type agentIntent struct {
 	// rent search carries no provider list, so naming the user's services
 	// would describe a filter that did not run.
 	Monetization string `json:"monetization"`
+	// "new" or "recent" with no year named. The agent turns it into a
+	// release-date window that widens on its own, so the line says "new"
+	// rather than a range; where the search landed is the results note's job.
+	Recent bool `json:"recent"`
 }
 
 // agentPick mirrors one entry of chat.py's "results" event: a tmdb.Title

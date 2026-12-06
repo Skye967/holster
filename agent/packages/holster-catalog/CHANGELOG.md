@@ -5,6 +5,27 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.4.0 - 2026-12-06
+
+### Added
+
+- `SearchArgs.recent`: "new" or "recent" with no year named searches the last 3 months
+  of releases, widening to 6 months, 12 months, then no window, a step at a time, only
+  when too few unseen titles are left. Validation clears it beside a year bound or the
+  `newest` sort, which already say which dates are wanted.
+- `RelaxedConstraint` gains `last_3_months`, `last_6_months` and `last_year`, the window
+  each step dropped. They reach `Results.relaxed`, and the note says how far back the
+  results go.
+- `TMDBClient.discover(released_since=)`: a release-date lower bound, to the day. It
+  carries the 10-vote floor on `vote_count.desc` and raises `ValueError` alongside
+  `release_year_gte`.
+
+### Changed
+
+- The interpret call reads "new" and "recent" as `recent` rather than a current-year
+  range, and "last year" as the previous year alone. The best of a past year, last year
+  included, sorts by `vote_average.desc`.
+
 ## 0.3.0 - 2026-11-23
 
 ### Changed

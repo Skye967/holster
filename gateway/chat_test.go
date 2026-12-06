@@ -127,8 +127,8 @@ func TestInterpretingLineComposesGenreYearRuntimeAndProviders(t *testing.T) {
 	}
 }
 
-// The interpret prompt reads "this year" and "new" as a range of the current
-// year alone, which asks the model for equal bounds.
+// The interpret prompt reads "this year" as a range of the current year alone,
+// which asks the model for equal bounds.
 func TestInterpretingLineReadsEqualYearBoundsAsOneYear(t *testing.T) {
 	year := 2026
 	line := interpretingLine(agentIntent{
@@ -218,6 +218,28 @@ func TestInterpretingLineSaysNothingAboutRentingOnASubscriptionTurn(t *testing.T
 
 	if strings.Contains(line, "rent") || strings.Contains(line, "buy") {
 		t.Errorf("interpretingLine() = %q, should not mention paying", line)
+	}
+}
+
+func TestInterpretingLineSaysNewForARecentSearch(t *testing.T) {
+	line := interpretingLine(agentIntent{
+		MediaType: "movie",
+		Genres:    []string{"horror"},
+		Recent:    true,
+	}, []string{"Netflix", "Hulu"})
+
+	if want := "Looking for new horror movies on Netflix and Hulu"; line != want {
+		t.Errorf("interpretingLine() = %q, want %q", line, want)
+	}
+}
+
+func TestAgentIntentDecodesTheRecentField(t *testing.T) {
+	var intent agentIntent
+	if err := json.Unmarshal([]byte(`{"media_type":"tv","recent":true}`), &intent); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	if !intent.Recent {
+		t.Error("agentIntent.Recent = false, want true")
 	}
 }
 
