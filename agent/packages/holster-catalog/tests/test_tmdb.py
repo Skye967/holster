@@ -858,3 +858,28 @@ def test_naming_two_people_still_means_both_of_them() -> None:
     )
 
     assert fake.params_for("/discover/movie")["with_cast"] == "31,32"
+
+
+def test_discover_page_carries_tmdbs_totals() -> None:
+    fake = FakeTMDB()
+    fake.ok(
+        "/discover/movie",
+        {"results": [], "total_pages": 501, "total_results": 10020},
+    )
+
+    found = run(
+        fake.client().discover_page(media_type="movie", watch_region="US", page=500)
+    )
+
+    assert found == {"results": [], "total_pages": 501, "total_results": 10020}
+    assert fake.params_for("/discover/movie")["page"] == "500"
+
+
+def test_discover_page_without_totals_reads_zero() -> None:
+    fake = FakeTMDB()
+    fake.ok("/discover/movie", {"results": []})
+
+    found = run(fake.client().discover_page(media_type="movie", watch_region="US"))
+
+    assert found["total_pages"] == 0
+    assert found["total_results"] == 0

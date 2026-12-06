@@ -12,12 +12,14 @@ from holster_catalog.catalog_tool import (
     LookUpArgs,
     OutcomeCause,
     RelaxedConstraint,
+    ResultsPageRequest,
     SearchArgs,
     TitleRef,
     TitlesRequest,
     TitleVerdict,
     enrich_watchlist,
     google_composer,
+    results_page,
 )
 from holster_catalog.graph import CatalogGraph, TurnContext, TurnState, build_turn
 from holster_catalog.tmdb import RegionProvider, TMDBClient, TMDBUnavailable
@@ -46,6 +48,7 @@ __all__ = [
     "RegionProvider",
     "RelaxedConstraint",
     "Results",
+    "ResultsPageRequest",
     "SearchArgs",
     "TMDBClient",
     "TMDBUnavailable",
@@ -60,6 +63,7 @@ __all__ = [
     "build_turn",
     "enrich_watchlist",
     "google_composer",
+    "results_page",
     "stream_turn",
 ]
 

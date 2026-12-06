@@ -2,9 +2,9 @@
 
 Turns a message plus the caller's streaming subscriptions into TMDB catalog
 queries and an answer. This module is the HTTP surface — POST /chat, GET
-/providers, POST /titles and /health — plus structured logging and
-correlation-ID propagation; the pipeline itself lives in holster_catalog
-and chat.py.
+/providers, POST /titles, POST /results/page and /health — plus structured
+logging and correlation-ID propagation; the pipeline itself lives in
+holster_catalog and chat.py.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, cast
 
 from fastapi import Depends, FastAPI, Request
@@ -29,11 +29,13 @@ from chat import ChatRequest, stream_chat
 from holster_catalog import (
     CatalogGraph,
     RegionProvider,
+    ResultsPageRequest,
     TitlesRequest,
     TMDBClient,
     build_turn,
     enrich_watchlist,
     google_composer,
+    results_page,
 )
 
 # Lower-case because the ASGI server lower-cases header names in scope, so the
@@ -254,6 +256,27 @@ async def titles(
         watch_region=req.watch_region,
         watch_providers=req.watch_providers,
         items=req.items,
+    )
+
+
+@app.post("/results/page")
+async def results_page_route(
+    req: ResultsPageRequest, tmdb_client: TMDBClient = Depends(get_tmdb_client)
+) -> dict[str, Any]:
+    """One page of a search a turn already ran, rebuilt from the intent and
+    relaxed constraints the browser kept — "View all results". No LLM call:
+    the query is already known, so there is nothing to interpret or rank.
+    An unreachable TMDB surfaces as a plain 500. Internal only, like /chat,
+    /providers and /titles.
+    """
+    return await results_page(
+        tmdb_client,
+        intent=req.intent,
+        relaxed=req.relaxed,
+        page=req.page,
+        watch_region=req.watch_region,
+        watch_providers=req.watch_providers,
+        today=date.today(),
     )
 
 

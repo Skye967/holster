@@ -5,6 +5,22 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.5.0 - 2026-12-06
+
+### Added
+
+- `results_page()` and its request body, `ResultsPageRequest`: one page of a search a
+  turn already ran, rebuilt from its `SearchArgs` and `relaxed` and enriched like a
+  turn's picks, with no model call. The request rejects unknown fields. `total_pages`
+  stops at 500, the last page TMDB serves; `total_results` is TMDB's own count.
+- `TMDBClient.discover_page()`: `discover()`'s rows plus TMDB's `total_pages` and
+  `total_results`. `discover()` now calls it.
+
+### Changed
+
+- `SearchArgs` keeps the first 10 names of each name list and drops a name over 100
+  characters, rather than searching on every one.
+
 ## 0.4.0 - 2026-12-06
 
 ### Added

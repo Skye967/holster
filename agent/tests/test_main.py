@@ -7,10 +7,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from holster_catalog import build_turn
+from chat import _wire
+from holster_catalog import Intent, build_turn
 from holster_catalog.testing import (
     MOVIE_A,
     FakeTMDB,
+    make_intent,
     ok_compose,
     rank_reply,
     scripted,
@@ -191,6 +193,62 @@ def test_titles_requires_items() -> None:
     app.dependency_overrides[get_tmdb_client] = FakeTMDB().client
 
     resp = client.post("/titles", json={"watch_region": "US"})
+
+    assert resp.status_code == 422
+
+
+def _turn_intent() -> dict[str, object]:
+    """The intent a turn sent, as chat.py put it on the wire."""
+    event = _wire(Intent(make_intent(recent=True, keywords=["heist"])))
+    intent = event["intent"]
+    assert isinstance(intent, dict)
+    return intent
+
+
+def test_results_page_returns_one_page_of_a_turns_search() -> None:
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok(
+        "/discover/movie",
+        {"results": [MOVIE_A], "total_pages": 62, "total_results": 1240},
+    )
+    app.dependency_overrides[get_tmdb_client] = fake_tmdb.client
+
+    resp = client.post(
+        "/results/page",
+        json={
+            "intent": _turn_intent(),
+            "relaxed": ["keywords"],
+            "page": 2,
+            "watch_region": "US",
+            "watch_providers": [8],
+        },
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [p["tmdb_id"] for p in body["picks"]] == [MOVIE_A["id"]]
+    assert {k: body[k] for k in ("page", "total_pages", "total_results")} == {
+        "page": 2,
+        "total_pages": 62,
+        "total_results": 1240,
+    }
+    params = fake_tmdb.params_for("/discover/movie")
+    assert params["page"] == "2"
+    assert "with_keywords" not in params
+
+
+def test_results_page_rejects_a_field_it_does_not_know() -> None:
+    app.dependency_overrides[get_tmdb_client] = FakeTMDB().client
+
+    resp = client.post(
+        "/results/page",
+        json={
+            "intent": _turn_intent(),
+            "page": 1,
+            "watch_region": "US",
+            "min_vote_count": 0,
+        },
+    )
 
     assert resp.status_code == 422
 
