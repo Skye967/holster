@@ -6,11 +6,12 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useCallback, useEffect, useId, useRef, useState } from "react"
 
+import { AllResultsDialog } from "@/components/chat/all-results-dialog"
 import { useChatSession } from "@/components/chat/chat-session-provider"
-import { TitleCard } from "@/components/chat/title-card"
+import { TitleCard, type VerdictProps } from "@/components/chat/title-card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { useRowStatus, type RowStatus } from "@/hooks/use-row-status"
+import { useRowStatus } from "@/hooks/use-row-status"
 import { fetchChatHistory } from "@/lib/chat-history"
 import {
   MAX_MESSAGE_LENGTH,
@@ -46,6 +47,11 @@ interface Turn {
   picks?: AgentPick[]
   // Why the search was widened, when it was — see the agent's _relaxed_note.
   note?: string
+  // A search's results frame only, sent back to page through everything it
+  // matched (all-results-dialog.tsx). Never rehydrated on reload, so a turn
+  // from history has no "View all results".
+  search?: unknown
+  relaxed?: string[]
   tokenText?: string
   error?: string
 }
@@ -57,7 +63,13 @@ function applyEvent(turn: Turn, ev: ChatEvent): Turn {
     case "interpreting":
       return { ...turn, interpreting: ev.text }
     case "results":
-      return { ...turn, picks: ev.picks, note: ev.note }
+      return {
+        ...turn,
+        picks: ev.picks,
+        note: ev.note,
+        search: ev.search,
+        relaxed: ev.relaxed,
+      }
     case "token":
       return { ...turn, tokenText: ev.text }
     case "error":
@@ -186,22 +198,11 @@ function TurnView({
   turn: Turn
   onRetry: () => void
   busy: boolean
-  verdicts: Record<string, Verdict>
-  verdictStatus: Record<string, RowStatus>
-  onSetVerdict: (
-    tmdbId: number,
-    mediaType: "movie" | "tv",
-    verdict: Verdict,
-  ) => void
-  onClearVerdict: (
-    tmdbId: number,
-    mediaType: "movie" | "tv",
-    expectedVerdict: Verdict,
-  ) => void
-}) {
-  // No field has arrived yet — "Thinking…" rather than a blank screen. `note`
-  // is left out because it only ever arrives with `picks`; a Turn field that
-  // can arrive alone belongs here, added alongside applyEvent.
+} & VerdictProps) {
+  // No field has arrived yet — "Thinking…" rather than a blank screen. `note`,
+  // `search` and `relaxed` are left out because they only ever arrive with
+  // `picks`; a Turn field that can arrive alone belongs here, added alongside
+  // applyEvent.
   const pending =
     !turn.reply &&
     !turn.interpreting &&
@@ -225,22 +226,36 @@ function TurnView({
         <p className="text-xs text-muted-foreground">{turn.note}</p>
       )}
       {turn.picks && turn.picks.length > 0 && (
-        <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2">
-          {turn.picks.map((pick) => {
-            const key = verdictKey(pick.tmdb_id, pick.media_type)
-            return (
-              <TitleCard
-                key={key}
-                pick={pick}
-                verdict={verdicts[key]}
-                pending={verdictStatus[key]?.pending}
-                error={verdictStatus[key]?.error}
-                onSetVerdict={onSetVerdict}
-                onClearVerdict={onClearVerdict}
-              />
-            )
-          })}
-        </div>
+        <>
+          <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2">
+            {turn.picks.map((pick) => {
+              const key = verdictKey(pick.tmdb_id, pick.media_type)
+              return (
+                <TitleCard
+                  key={key}
+                  pick={pick}
+                  verdict={verdicts[key]}
+                  pending={verdictStatus[key]?.pending}
+                  error={verdictStatus[key]?.error}
+                  onSetVerdict={onSetVerdict}
+                  onClearVerdict={onClearVerdict}
+                />
+              )
+            })}
+          </div>
+          {turn.search !== undefined && (
+            <AllResultsDialog
+              title={turn.userText}
+              search={turn.search}
+              relaxed={turn.relaxed}
+              note={turn.note}
+              verdicts={verdicts}
+              verdictStatus={verdictStatus}
+              onSetVerdict={onSetVerdict}
+              onClearVerdict={onClearVerdict}
+            />
+          )}
+        </>
       )}
       {turn.tokenText && <p className="text-sm">{turn.tokenText}</p>}
       {turn.error && (

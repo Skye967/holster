@@ -134,7 +134,8 @@ func (h *Handler) servePage(w http.ResponseWriter, r *http.Request, region strin
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 		return
 	}
-	// The browser went away (the modal closed): nobody to answer or alert.
+	// The browser dropped the request (the tab closed or reloaded): nobody
+	// to answer or alert.
 	if errors.Is(err, context.Canceled) {
 		return
 	}

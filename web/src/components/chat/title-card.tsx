@@ -28,6 +28,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import type { RowStatus } from "@/hooks/use-row-status"
 import type { AgentPick, AgentProvider } from "@/lib/chat-socket"
 import type { Verdict } from "@/lib/verdicts"
 
@@ -307,4 +308,14 @@ export function TitleCard({
       </CardContent>
     </Card>
   )
+}
+
+// What a list of TitleCards takes from the chat's verdict state, so every
+// card showing a title reads the same verdict and status.
+export type VerdictProps = Pick<
+  React.ComponentProps<typeof TitleCard>,
+  "onSetVerdict" | "onClearVerdict"
+> & {
+  verdicts: Record<string, Verdict>
+  verdictStatus: Record<string, RowStatus>
 }
