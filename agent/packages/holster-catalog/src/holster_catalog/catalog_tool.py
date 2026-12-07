@@ -288,11 +288,11 @@ class SearchArgs(BaseModel):
 
     # Trimmed, not rejected, like limit: a turn should not fail over an
     # eleventh synonym. Without a bound, a search could carry any number of
-    # names, each cast, crew or keyword name a TMDB lookup that leaves a
-    # permanent entry in TMDBClient's person and keyword caches — and
-    # results_page() takes a search back from the browser through PageIntent,
-    # which this runs for too. An over-long name is dropped rather than cut:
-    # cut short, it would match nothing anyway.
+    # names, each cast, crew or keyword name a TMDB lookup and an entry in
+    # TMDBClient's person and keyword caches — and results_page() takes a
+    # search back from the browser through PageIntent, which this runs for too.
+    # An over-long name is dropped rather than cut: cut short, it would match
+    # nothing anyway.
     @field_validator(
         "keywords",
         "without_keywords",

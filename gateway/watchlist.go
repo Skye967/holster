@@ -17,7 +17,10 @@ import (
 // same reasoning as providersRefreshTimeout (providers.go), but higher: the
 // agent runs one concurrent title+availability fetch pair per item, so
 // worst-case latency tracks the slowest single item's TMDB retry wait, not
-// providersRefreshTimeout's two-calls-total case.
+// providersRefreshTimeout's two-calls-total case. servePage (results.go)
+// uses it too, though a page runs three stages in turn (name lookups,
+// discover, enrichment), each with its own retry wait, so a slow TMDB can
+// 503 a page the agent then finishes anyway.
 var watchlistTimeout = 20 * time.Second
 
 // watchlistItem is one title_verdicts row scoped to want_to_watch — the DB

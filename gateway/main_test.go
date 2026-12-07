@@ -96,7 +96,7 @@ func newTestHandler(t *testing.T, key *rsa.PrivateKey, kid string) *Handler {
 		noopChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(),
 		noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages,
 		noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail,
@@ -137,6 +137,12 @@ func noopSaveVerdict(context.Context, string, int, string, *string, string) erro
 func noopLoadWatchlistItems(context.Context, string) ([]watchlistItem, error) { return nil, nil }
 func noopCallAgentTitles(context.Context, agentTitlesRequest) ([]agentPick, error) {
 	return nil, nil
+}
+
+// results.go's own dependencies, for the same reason — results_test.go
+// covers callAgentResultsPage for real.
+func noopCallAgentResultsPage(context.Context, agentResultsPageRequest) (agentResultsPage, error) {
+	return agentResultsPage{}, nil
 }
 
 // conversations.go's own dependencies, for the same reason — chat_test.go
@@ -352,7 +358,7 @@ func TestProvisioningReceivesTokenIdentity(t *testing.T) {
 		},
 		noopChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(), noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages, noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail)
 	if err != nil {
@@ -401,7 +407,7 @@ func TestProvisioningFailureBlocksRequest(t *testing.T) {
 		func(context.Context, string, string) error { return errors.New("connection refused") },
 		noopChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(), noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages, noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail)
 	if err != nil {
@@ -441,7 +447,7 @@ func TestClientDisconnectIsNotAProvisioningFailure(t *testing.T) {
 		func(ctx context.Context, _, _ string) error { return ctx.Err() },
 		noopChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(), noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages, noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail)
 	if err != nil {
@@ -498,7 +504,7 @@ func TestProvisioningDeadlineReturns503(t *testing.T) {
 		},
 		noopChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(), noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages, noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail)
 	if err != nil {
@@ -534,7 +540,7 @@ func TestNewHandlerRejectsEmptyParties(t *testing.T) {
 	_, err := newHandler(kf, testIssuer, testAudience, map[string]struct{}{}, noop,
 		noopChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(), noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages, noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail)
 	if err == nil {
@@ -853,6 +859,30 @@ func TestCORSHeadersPresentOnRealResponse(t *testing.T) {
 	}
 }
 
+// The guest results route is the guest mux's one POST, so its preflight
+// must allow it.
+func TestCORSPreflightAllowsGuestResultsPagePOST(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	srv := newTestHandler(t, key, "kid_A").routes()
+
+	req := httptest.NewRequest(http.MethodOptions, "/guest/results/page", nil)
+	req.Header.Set("Origin", testOrigin)
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	req.Header.Set("Access-Control-Request-Headers", "content-type")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("preflight status = %d, want 204", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != testOrigin {
+		t.Errorf("Access-Control-Allow-Origin = %q, want %q", got, testOrigin)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, "POST") {
+		t.Errorf("Access-Control-Allow-Methods = %q, want it to include POST", got)
+	}
+}
+
 func TestMalformedAuthorizationHeader(t *testing.T) {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	h := newTestHandler(t, key, "kid_A")
@@ -894,7 +924,7 @@ func TestKeyRotationSelfHeals(t *testing.T) {
 		func(context.Context, string, string) error { return nil },
 		noopChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(), noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages, noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail)
 	if err != nil {
@@ -929,7 +959,7 @@ func TestUnknownKidDoesNotAmplify(t *testing.T) {
 		func(context.Context, string, string) error { return nil },
 		noopChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(), noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages, noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail)
 	if err != nil {

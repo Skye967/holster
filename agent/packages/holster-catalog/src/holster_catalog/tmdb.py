@@ -9,9 +9,9 @@ What this module holds onto that the rest of the agent must not have to think
 about:
 
 - **Names, not IDs.** Callers pass "Tilda Swinton" and "heist"; the client
-  resolves them to TMDB person and keyword IDs and caches the mapping for the
-  life of the process. Genre names resolve against a frozen table — TMDB's genre
-  list is reference data that changes about twice a decade.
+  resolves them to TMDB person and keyword IDs and caches the mapping, up to
+  ``CACHE_MAX_ENTRIES`` names of each kind. Genre names resolve against a frozen
+  table — TMDB's genre list is reference data that changes about twice a decade.
 - **The correctness floors.** ``watch_region`` is required on
   every call whose answer depends on country — availability, and any browse that
   filters by service. Name search does not: ``/search/multi`` takes no region,
@@ -80,6 +80,16 @@ PAGE_SIZE = 20
 LAST_PAGE = 500
 
 REQUEST_TIMEOUT = 10.0
+
+# The most entries one of TMDBClient's caches holds. Their keys can come from a
+# browser (a results page's names, every title a page enriches), so without a
+# bound one caller paging through searches grows them for the process's life.
+# Least recently used goes first, not oldest: is_keyword_resolved and
+# is_person_resolved read the name caches mid-turn, so a name a request is
+# using must outlast CACHE_MAX_ENTRIES newer ones. For _title_details it only
+# spares re-fetches. A flood of new keys still evicts popular entries, which
+# costs re-fetches.
+CACHE_MAX_ENTRIES = 10_000
 MAX_RETRIES = 2
 MAX_RETRY_WAIT = 10.0
 
@@ -246,6 +256,23 @@ class TitleDetails(TypedDict):
 _REGION_RE = re.compile(r"^[A-Z]{2}$")
 
 
+def _remember[K, V](cache: dict[K, V], key: K, value: V) -> None:
+    """Store value under key as the most recently used entry, first dropping
+    the least recently used when cache is full. Dicts keep insertion order and
+    both this and _recall re-insert, so that is the first key."""
+    cache.pop(key, None)
+    if len(cache) >= CACHE_MAX_ENTRIES:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+
+
+def _recall[K, V](cache: dict[K, V], key: K) -> V:
+    """cache[key], moved to the most recently used position."""
+    value = cache.pop(key)
+    cache[key] = value
+    return value
+
+
 def _validate_media_type(media_type: str) -> None:
     # media_type is typed as a Literal, but nothing enforces that at runtime and
     # it goes straight into the URL path — validate it here rather than trust
@@ -408,7 +435,7 @@ def is_genre_resolved(media_type: MediaType, name: str) -> bool:
     a genre that filtered the query from one _genres_into dropped, the same
     question TMDBClient.is_keyword_resolved answers for keywords — a module
     function rather than a method because the genre tables are frozen
-    constants, where the keyword and person caches are per-request state."""
+    constants, where the keyword and person caches belong to a TMDBClient."""
     return _genre_id(media_type, name) is not None
 
 
@@ -470,9 +497,10 @@ class TMDBClient:
             timeout=REQUEST_TIMEOUT,
             transport=transport or httpx2.AsyncHTTPTransport(retries=1),
         )
-        # Process-lifetime, unbounded, no lock: person and keyword IDs never
-        # change, a concurrent miss just re-fetches the same value, and misses
-        # are cached too so a typo is not looked up twice. None means "no match".
+        # Bounded by CACHE_MAX_ENTRIES (_remember), no lock: person and
+        # keyword IDs never change, a concurrent miss just re-fetches the same
+        # value, and misses are cached too so a typo is not looked up twice.
+        # None means "no match".
         self._person_ids: dict[str, int | None] = {}
         self._keyword_ids: dict[str, int | None] = {}
         # Same rationale, same shape: a title's runtime and billing never
@@ -535,16 +563,16 @@ class TMDBClient:
         raise AssertionError("unreachable")  # loop either returns or raises
 
     async def _resolve_name(self, kind: SearchKind, name: str) -> int | None:
-        """Look up one person or keyword name, cached for the life of the
-        process — misses included, so a typo is not searched twice."""
+        """Look up one person or keyword name, cached up to
+        CACHE_MAX_ENTRIES — misses included, so a typo is not searched twice."""
         cache = self._person_ids if kind == "person" else self._keyword_ids
         key = name.strip().lower()
         if key in cache:
-            return cache[key]
+            return _recall(cache, key)
         data = await self._get(f"/search/{kind}", {"query": name})
         results = data.get("results") or []
         resolved: int | None = results[0]["id"] if results else None
-        cache[key] = resolved
+        _remember(cache, key, resolved)
         if resolved is None:
             logger.warning("tmdb name unresolved, constraint dropped (%s)", kind)
         return resolved
@@ -555,7 +583,9 @@ class TMDBClient:
         the cache it reads is only populated by discover_page() (which
         discover() calls), so only call this for a name the current request
         has already passed through it. Calling it before that conflates "not
-        yet looked up" with "failed to resolve" — both read as False."""
+        yet looked up" with "failed to resolve" — both read as False. So does
+        a name evicted since this request last used it, which takes
+        CACHE_MAX_ENTRIES keywords used since."""
         return self._keyword_ids.get(name.strip().lower()) is not None
 
     def is_person_resolved(self, name: str) -> bool:
@@ -822,21 +852,21 @@ class TMDBClient:
         self, *, media_type: MediaType, tmdb_id: int
     ) -> TitleDetails | None:
         """Runtime and top-billed cast for one title, via
-        append_to_response=credits — one HTTP call for both. Cached for the
-        life of the process, same rationale as _person_ids/_keyword_ids: a
-        title's runtime and billing never change once released.
+        append_to_response=credits — one HTTP call for both. Cached up to
+        CACHE_MAX_ENTRIES, same rationale as
+        _person_ids/_keyword_ids: a title's runtime and billing never change
+        once released.
 
         Returns None, also cached, when TMDB has no page for this id. Raises
         TMDBError/TMDBUnavailable on request failure like every other method
         here — this does not self-degrade; a caller that wants "missing data,
         don't fail the turn" makes that choice itself (see
         catalog_tool.py's _safe_details). The cache is only written on the
-        success path, so a transient failure is never cached as permanent
-        "no data"."""
+        success path, so a transient failure is never cached as "no data"."""
         _validate_media_type(media_type)
         key = (media_type, int(tmdb_id))
         if key in self._title_details:
-            return self._title_details[key]
+            return _recall(self._title_details, key)
         data = await self._get(
             f"/{media_type}/{int(tmdb_id)}",
             {"language": LANGUAGE, "append_to_response": "credits"},
@@ -844,9 +874,9 @@ class TMDBClient:
         )
         # "id" as well as truthiness: a 2xx error envelope is a non-empty
         # dict that _trim_details reads happily, yielding empty details that
-        # this cache would then serve as permanent truth.
+        # this cache would then serve as truth.
         details = _trim_details(data, media_type) if data and "id" in data else None
-        self._title_details[key] = details
+        _remember(self._title_details, key, details)
         return details
 
     async def title_with_details(
@@ -879,7 +909,7 @@ class TMDBClient:
             return None
         title = _trim_title_from_full(data, media_type)
         details = _trim_details(data, media_type)
-        self._title_details[(media_type, int(tmdb_id))] = details
+        _remember(self._title_details, (media_type, int(tmdb_id)), details)
         return title, details
 
     async def watch_providers(

@@ -109,13 +109,14 @@ What the gateway persists is a curated view — clean text and the title ids sho
 the agent's internals.
 
 **A guest — a browser with no session — reaches only the catalog cache and the agent.**
-`GET /guest/providers` and `/ws/chat?guest=1` are the whole browser-facing guest
-surface; a socket with neither a ticket nor that flag is refused. (`GET /health` and
-the Svix-signed `POST /webhooks/clerk` are also unauthenticated, but neither is
-something a guest's browser calls.) A guest turn takes its streaming
-services from the message, keeps history in memory for the life of the socket, and
-persists nothing: there is no `users` row, so no user-scoped table is ever read or
-written for it.
+`GET /guest/providers`, `/ws/chat?guest=1` and `POST /guest/results/page` are the whole
+browser-facing guest surface; a socket with neither a ticket nor that flag is refused.
+(`GET /health` and the Svix-signed `POST /webhooks/clerk` are also unauthenticated, but
+neither is something a guest's browser calls.) A guest turn takes its streaming services
+from the message, keeps history in memory for the life of the socket, and persists
+nothing: there is no `users` row, so no user-scoped table is ever read or written for
+it. A guest's results page takes its services from the request body the same way, and
+reads no table at all.
 
 ## Two classes of tool
 

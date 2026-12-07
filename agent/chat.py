@@ -28,6 +28,10 @@ Event shapes on the wire (one JSON object per line):
         -- note is the one-line explanation of a widened search, empty
            whenever nothing was relaxed; `relaxed` stays alongside it as the
            machine-readable form
+        -- on a search, the gateway passes the "intent" event's `intent`
+           through, compacted, as the browser-facing results frame's
+           `search`, so the browser can page through the search by sending it
+           back with `relaxed` (main.py's POST /results/page)
     {"type": "reply", "text": str}     -- the model's one-line opener,
                                           emitted before "intent" on a turn
                                           that runs a search or a lookup.
@@ -121,7 +125,7 @@ MAX_SHOWN = 2000
 # would put the first message most new visitors ever see behind a call on a
 # 15-request-a-minute tier, to rephrase advice that is always the same; it
 # would also make a frame that gateway/chat.go meters neither by its
-# guest turn cap nor by its per-IP limiter — both gated on the frame carrying
+# guest turn cap nor by its guest rate limiter — both gated on the frame carrying
 # providers — cost a model call.
 NO_PROVIDERS_MESSAGE = (
     "You haven't picked any streaming services yet. Head to Connections to "

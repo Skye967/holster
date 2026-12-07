@@ -10,8 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -130,8 +130,8 @@ func (h *Handler) chatTicket(w http.ResponseWriter, r *http.Request) {
 // becomes a different mode; within a connection userID == "" is the guest, and
 // mint above refuses to ever issue that value.
 //
-// A per-IP token bucket gates guest "message" frames (guestRateLimiters
-// below), so one client can't be the exhaustion vector. It does not divide the
+// A token bucket per guest address (guestIP: an IPv4 address, or an IPv6 /64)
+// gates guest "message" frames (rateLimiters below), so one client can't be the exhaustion vector. It does not divide the
 // quota: several concurrent guests still contend for the same Gemini free
 // tier, and a model 429 reaches the user as "try again in a moment"
 // (friendlyError) either way.
@@ -139,6 +139,9 @@ func (h *Handler) chatTicket(w http.ResponseWriter, r *http.Request) {
 // The bucket gates a frame on an already-open socket, never the upgrade
 // itself: a browser can't read a rejected upgrade's status, so nothing here
 // refuses a connection.
+//
+// A guest also reaches POST /guest/results/page (results.go), which has its
+// own bucket and doesn't count toward the turn cap below.
 
 // Every account is provisioned into users.country's default
 // (20260831230634_streaming.sql), so a guest hard-wired to the same value sees
@@ -164,9 +167,12 @@ const defaultGuestTurnCap = 20
 // No number in the copy, so it can't drift from the cap.
 const guestTurnCapText = "That's as far as I can go without an account — sign in and we can keep going."
 
-// guestRateLimiters is a per-IP token bucket shared by every guest socket
-// from that IP — deliberately not per-socket, since opening a
-// fresh socket must not hand a client a fresh budget. In-memory and
+// rateLimiters is a token bucket per key — a guest's address or a Clerk user
+// ID — shared by every request carrying that key. Two instances: the guest
+// socket's, keyed by guestIP and shared by every guest socket from it
+// (deliberately not per-socket, since opening a fresh socket must not hand a
+// client a fresh budget), and the results page's (results.go), keyed by
+// guestIP for guests and by user ID for accounts. In-memory and
 // single-instance, same limitation as chatTicketStore.
 //
 // IP extraction (see guestIP below) reads r.RemoteAddr, not
@@ -176,15 +182,15 @@ const guestTurnCapText = "That's as far as I can go without an account — sign 
 // client spoof its way past the limiter entirely. If a trusted proxy is
 // ever placed in front of the gateway, this must switch to reading that
 // proxy's header, or every guest collapses into one shared bucket.
-type guestRateLimiters struct {
+type rateLimiters struct {
 	mu      sync.Mutex
 	limit   rate.Limit
 	burst   int
 	idleTTL time.Duration
-	byIP    map[string]*guestRateLimiterEntry
+	byKey   map[string]*rateLimiterEntry
 }
 
-type guestRateLimiterEntry struct {
+type rateLimiterEntry struct {
 	limiter  *rate.Limiter
 	lastSeen time.Time
 }
@@ -192,7 +198,7 @@ type guestRateLimiterEntry struct {
 // Sized against the shared LLM quota, not one guest's own budget: Gemini's
 // free tier allows 15 requests a minute and a turn costs two calls, so the
 // whole app has roughly 7 turns a minute, shared by every guest and
-// account. One IP steady-refilling at 2/min leaves headroom for several
+// account. One guest steady-refilling at 2/min leaves headroom for several
 // concurrently active guests before the app-wide ceiling is reached, while a
 // burst of 3 still covers an opening message plus a couple of quick
 // follow-ups ("show me more") before it throttles.
@@ -200,35 +206,35 @@ var defaultGuestRateLimit = rate.Every(30 * time.Second)
 
 const defaultGuestRateBurst = 3
 
-// Idle IPs are swept so the map can't grow without bound over the process's
-// lifetime: distinct guest IPs arrive far faster than the deletes that grow
-// conversationDeletions, and a forgotten limiter costs a guest one free burst
-// rather than correctness.
-const defaultGuestLimiterIdleTTL = 30 * time.Minute
-const defaultGuestLimiterSweepInterval = 10 * time.Minute
+// Idle keys are swept so the map can't grow without bound over the process's
+// lifetime: distinct keys arrive far faster than the deletes that grow
+// conversationDeletions, and a forgotten limiter costs its caller one free
+// burst rather than correctness.
+const defaultLimiterIdleTTL = 30 * time.Minute
+const defaultLimiterSweepInterval = 10 * time.Minute
 
 // No number in the copy, matching guestTurnCapText.
 const guestRateLimitText = "You're sending messages faster than I can keep up — wait a moment and try again."
 
-func newGuestRateLimiters(rootCtx context.Context, limit rate.Limit, burst int, idleTTL, sweepInterval time.Duration) *guestRateLimiters {
-	g := &guestRateLimiters{limit: limit, burst: burst, idleTTL: idleTTL, byIP: make(map[string]*guestRateLimiterEntry)}
+func newRateLimiters(rootCtx context.Context, limit rate.Limit, burst int, idleTTL, sweepInterval time.Duration) *rateLimiters {
+	g := &rateLimiters{limit: limit, burst: burst, idleTTL: idleTTL, byKey: make(map[string]*rateLimiterEntry)}
 	go g.janitor(rootCtx, sweepInterval)
 	return g
 }
 
-// allow reports whether ip may send now, lazily creating its bucket on first
-// sight. Only the map lookup/creation needs the mutex — *rate.Limiter is
-// already safe for concurrent use, so AllowN() runs outside the lock rather
-// than serializing every guest IP's check behind one. AllowN(now, 1) rather
+// allow reports whether key may send now, lazily creating its bucket on
+// first sight. Only the map lookup/creation needs the mutex — *rate.Limiter
+// is already safe for concurrent use, so AllowN() runs outside the lock
+// rather than serializing every key's check behind one. AllowN(now, 1) rather
 // than Allow(), so lastSeen and the token check read the same instant
 // instead of two separate calls to time.Now().
-func (g *guestRateLimiters) allow(ip string) bool {
+func (g *rateLimiters) allow(key string) bool {
 	now := time.Now()
 	g.mu.Lock()
-	entry, ok := g.byIP[ip]
+	entry, ok := g.byKey[key]
 	if !ok {
-		entry = &guestRateLimiterEntry{limiter: rate.NewLimiter(g.limit, g.burst)}
-		g.byIP[ip] = entry
+		entry = &rateLimiterEntry{limiter: rate.NewLimiter(g.limit, g.burst)}
+		g.byKey[key] = entry
 	}
 	entry.lastSeen = now
 	limiter := entry.limiter
@@ -238,17 +244,17 @@ func (g *guestRateLimiters) allow(ip string) bool {
 
 // sweep evicts entries idle past idleTTL, as of now — a parameter rather
 // than time.Now() so a test can drive it without a real wait.
-func (g *guestRateLimiters) sweep(now time.Time) {
+func (g *rateLimiters) sweep(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for ip, entry := range g.byIP {
+	for key, entry := range g.byKey {
 		if now.Sub(entry.lastSeen) > g.idleTTL {
-			delete(g.byIP, ip)
+			delete(g.byKey, key)
 		}
 	}
 }
 
-func (g *guestRateLimiters) janitor(rootCtx context.Context, sweepInterval time.Duration) {
+func (g *rateLimiters) janitor(rootCtx context.Context, sweepInterval time.Duration) {
 	ticker := time.NewTicker(sweepInterval)
 	defer ticker.Stop()
 	for {
@@ -261,10 +267,15 @@ func (g *guestRateLimiters) janitor(rootCtx context.Context, sweepInterval time.
 	}
 }
 
-// guestIP extracts the caller's address for guestRateLimiters. See that
-// type's doc comment for why this trusts RemoteAddr and not a header.
+// guestIP extracts the caller's key for rateLimiters. See that type's
+// doc comment for why this trusts RemoteAddr and not a header.
+//
+// An IPv6 caller is keyed by its /64, the least one client normally holds:
+// keyed per address, it could rotate through its /64 for a fresh bucket each
+// time. One holding a /56 or /48 can still rotate /64s; going wider would
+// merge carrier customers who each hold a /64 of a shared pool.
 func guestIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		// Not expected on a direct connection (see the doc comment above) —
 		// logged because the fallback silently collapses every guest hitting
@@ -272,7 +283,11 @@ func guestIP(r *http.Request) string {
 		slog.WarnContext(r.Context(), "guest IP parse failed", "remoteAddr", r.RemoteAddr, "error", err.Error())
 		return r.RemoteAddr
 	}
-	return host
+	addr := ap.Addr().Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
 }
 
 // validGuestProviders rejects a frame whose providers list can't have come
@@ -386,7 +401,7 @@ type inboundMessage struct {
 	Text         string `json:"text,omitempty"`
 	Conversation string `json:"conversation,omitempty"`
 	// A guest's ticked services, sent on every "message" frame since it has
-	// no streaming_subscriptions rows to load. Ignored on an authenticated
+	// no streaming_subscriptions rows to load. Rejected on an authenticated
 	// socket: an account's turn always reads its own rows, never the client.
 	Providers []int `json:"providers,omitempty"`
 }
@@ -421,6 +436,14 @@ const maxMessageLength = 4000
 // inferring one from "done" (which can arrive before the persist finishes)
 // or from client-side turn-id bookkeeping (which can't survive the
 // dispatching ChatPanel unmounting first).
+//
+// "search" rides on a search's "results" frame only: the agent's "intent"
+// event's intent, passed through compacted, so the browser can page through
+// everything the search matched by sending it back with "relaxed" to POST
+// /api/results/page or /guest/results/page (results.go). runTurn decodes the
+// same bytes for interpretingLine, but nothing here checks or reshapes what
+// is passed through — the agent's ResultsPageRequest validates it on the way
+// back.
 type outboundEvent struct {
 	Type    string      `json:"type"`
 	Turn    string      `json:"turn"`
@@ -432,7 +455,8 @@ type outboundEvent struct {
 	// relaxation copy, rather than templated here like interpretingLine:
 	// splitting it from holster_catalog's _nothing_found_message would
 	// duplicate that package's label table across two services.
-	Note string `json:"note,omitempty"`
+	Note   string          `json:"note,omitempty"`
+	Search json.RawMessage `json:"search,omitempty"`
 }
 
 // historyTurn is both the connection's in-memory record of a completed turn
@@ -1214,7 +1238,7 @@ func (h *Handler) runTurn(
 	}
 
 	// A second round trip rather than a field on chatContext: see that type's
-	// comment for why the other three loadChatCtx callers must not pay for
+	// comment for why loadChatCtx's other callers must not pay for
 	// this. Sequential after it, matching providers()/watchlist()'s existing
 	// two-transaction shape — the turn is about to spend two model calls and
 	// several TMDB round trips, so a BEGIN/COMMIT is not what makes it slow,
@@ -1289,12 +1313,14 @@ func (h *Handler) runTurn(
 	// correctly whatever turnCtx is doing. If turnCtx fires before the agent's
 	// HTTP call notices, that call's cancellation closes `events`
 	// (newAgentCaller) and the post-loop fallback below handles it.
+	var search json.RawMessage
 	for ev := range events {
 		switch ev.Type {
 		case "intent":
 			if turnCtx.Err() != nil {
 				continue
 			}
+			search = ev.Intent
 			var intent agentIntent
 			if err := json.Unmarshal(ev.Intent, &intent); err == nil {
 				line := interpretingLine(intent, chatCtx.ProviderNames)
@@ -1315,9 +1341,12 @@ func (h *Handler) runTurn(
 			if turnCtx.Err() != nil {
 				continue
 			}
-			rendered := h.sendProgressEvent(turnCtx, conn, turnID, outboundEvent{
-				Type: "results", Picks: ev.Picks, Relaxed: ev.Relaxed, Note: ev.Note,
-			})
+			// A lookup's intent is {"title": ...}: one title, nothing to page.
+			out := outboundEvent{Type: "results", Picks: ev.Picks, Relaxed: ev.Relaxed, Note: ev.Note}
+			if ev.Kind == "search" {
+				out.Search = search
+			}
+			rendered := h.sendProgressEvent(turnCtx, conn, turnID, out)
 			// Guarded on a non-empty summary, not unconditional like
 			// "message" below: zero picks is a real, reachable state
 			// (summarizePicks returns "" for it) that must not overwrite an
@@ -1485,11 +1514,11 @@ func humanJoin(items []string) string {
 
 // chatContext is the subscriptions-and-country half of what ARCHITECTURE.md's
 // "Flow: asking a question" calls loading "subscriptions, country and every
-// verdict." The verdicts half is deliberately not here: three of
-// loadChatCtx's four callers (providers.go's two handlers and watchlist.go)
-// have no verdict dependency, so loading them here would spend a query those
-// three discard and, worse, would 503 them on a title_verdicts problem they
-// have nothing to do with. runTurn assembles the third piece itself, from
+// verdict." The verdicts half is deliberately not here: loadChatCtx's
+// callers other than runTurn (providers.go's two handlers, watchlist.go and
+// results.go) have no verdict dependency, so loading them here would spend a
+// query they discard and, worse, would 503 them on a title_verdicts problem
+// they have nothing to do with. runTurn assembles the third piece itself, from
 // verdicts.go's loadVerdicts.
 type chatContext struct {
 	Region        string

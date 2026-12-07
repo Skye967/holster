@@ -89,7 +89,7 @@ def test_no_providers_short_circuits_with_a_message() -> None:
     assert "Connections" in events[0]["text"]
     # No model call at all, which is the property gateway/chat.go's
     # guest throttle rests on: it meters a frame by the turn cap and the
-    # per-IP limiter only when that frame carries providers.
+    # guest rate limiter only when that frame carries providers.
     assert model.calls == []
     assert composer.calls == []
     assert fake_tmdb.requests == []

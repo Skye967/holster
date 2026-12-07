@@ -634,7 +634,7 @@ func newChatTestServerWithConversations(
 		loadCtx, noopLoadGuestChatCtx, callAgent, t.Context(),
 		noopLoadProviders, noopSaveSubscription,
 		loadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		loadConversation, noopLoadConversationTurns, saveMessages,
 		noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail,
@@ -2407,9 +2407,9 @@ func TestFinishTurnSkipsTheWebSocketSendOnceItsEventContextIsDone(t *testing.T) 
 // fails the test if it is ever called — that, not any single assertion, is
 // what proves a guest turn reaches its own loader and the agent and nothing
 // else.
-// opts tweak the handler before it starts serving — the guest turn cap is the
-// only one so far, set per handler rather than on a package var so these tests
-// stay independent of each other.
+// opts tweak the handler before it starts serving (a turn cap, a limiter,
+// a fake caller), set per handler rather than on a package var so these
+// tests stay independent of each other.
 func newGuestTestServer(t *testing.T, callAgent agentCaller, loadGuestChatCtx func(context.Context, []int) (chatContext, error), opts ...func(*Handler)) *httptest.Server {
 	t.Helper()
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
@@ -2439,7 +2439,7 @@ func newGuestTestServer(t *testing.T, callAgent agentCaller, loadGuestChatCtx fu
 		noopSaveSubscription,
 		func(context.Context, string) ([]Verdict, error) { forbid("loadVerdicts"); return nil, nil },
 		noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
 		func(context.Context, string, string) ([]historyTurn, []agentTitleRef, error) {
 			forbid("loadConversation")
 			return nil, nil, nil
@@ -2460,7 +2460,7 @@ func newGuestTestServer(t *testing.T, callAgent agentCaller, loadGuestChatCtx fu
 	// have to know to opt out of a production default it has nothing to do
 	// with, on pain of an unrelated, confusing failure the day it grows one
 	// provider-carrying message past the real burst.
-	h.guestLimiters = newGuestRateLimiters(t.Context(), rate.Inf, 1000, time.Hour, time.Hour)
+	h.guestLimiters = newRateLimiters(t.Context(), rate.Inf, 1000, time.Hour, time.Hour)
 	for _, opt := range opts {
 		opt(h)
 	}
@@ -2538,7 +2538,7 @@ func guestMessage(turn, text string, providers []int) inboundMessage {
 // never refills), deterministically — no real wait needed.
 func oneShotGuestRateLimiter(t *testing.T) func(*Handler) {
 	return func(h *Handler) {
-		h.guestLimiters = newGuestRateLimiters(t.Context(), 0, 1, time.Hour, time.Hour)
+		h.guestLimiters = newRateLimiters(t.Context(), 0, 1, time.Hour, time.Hour)
 	}
 }
 
@@ -2851,22 +2851,41 @@ func TestSignedInSocketIsNeverRateLimitedByTheGuestBucket(t *testing.T) {
 	}
 }
 
+func TestGuestIPKeysAnIPv6CallerByItsSlash64(t *testing.T) {
+	cases := map[string]struct{ remoteAddr, want string }{
+		"ipv4 unchanged":      {"1.2.3.4:5000", "1.2.3.4"},
+		"ipv6 in one /64":     {"[2001:db8:1:2:aaaa::1]:5000", "2001:db8:1:2::/64"},
+		"same /64, other ip":  {"[2001:db8:1:2:bbbb::9]:5000", "2001:db8:1:2::/64"},
+		"another /64":         {"[2001:db8:1:3::1]:5000", "2001:db8:1:3::/64"},
+		"ipv4-mapped is ipv4": {"[::ffff:1.2.3.4]:5000", "1.2.3.4"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = tc.remoteAddr
+			if got := guestIP(r); got != tc.want {
+				t.Errorf("guestIP(%q) = %q, want %q", tc.remoteAddr, got, tc.want)
+			}
+		})
+	}
+}
+
 // Direct unit test of the janitor's sweep, no WS harness needed — proves the
 // map can't grow without bound over a long-running process.
-func TestGuestRateLimitersSweepEvictsIdleIPs(t *testing.T) {
-	g := newGuestRateLimiters(t.Context(), rate.Every(time.Second), 1, time.Minute, time.Hour)
+func TestRateLimitersSweepEvictsIdleKeys(t *testing.T) {
+	g := newRateLimiters(t.Context(), rate.Every(time.Second), 1, time.Minute, time.Hour)
 	g.allow("1.2.3.4")
-	if _, ok := g.byIP["1.2.3.4"]; !ok {
+	if _, ok := g.byKey["1.2.3.4"]; !ok {
 		t.Fatal("allow did not create an entry")
 	}
 
 	g.sweep(time.Now().Add(30 * time.Second))
-	if _, ok := g.byIP["1.2.3.4"]; !ok {
+	if _, ok := g.byKey["1.2.3.4"]; !ok {
 		t.Error("entry evicted before idleTTL elapsed")
 	}
 
 	g.sweep(time.Now().Add(2 * time.Minute))
-	if _, ok := g.byIP["1.2.3.4"]; ok {
+	if _, ok := g.byKey["1.2.3.4"]; ok {
 		t.Error("entry not evicted once idle past idleTTL")
 	}
 }
@@ -3398,5 +3417,46 @@ func TestChatAnOpenerDoesNotMakeAFailedTurnLookAnswered(t *testing.T) {
 	case <-saved:
 		t.Error("a turn that only sent an opener before failing was persisted")
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// A search's results frame carries the intent event back as "search", so the
+// browser can page it; a lookup's names one title and carries none.
+func TestChatResultsFrameCarriesSearchOnlyForASearch(t *testing.T) {
+	for _, tc := range []struct {
+		kind, want string
+	}{
+		{"search", testSearch},
+		{"lookup", ""},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			callAgent := fakeAgentEvents(
+				agentEvent{Type: "intent", Intent: json.RawMessage(testSearch)},
+				agentEvent{Type: "results", Kind: tc.kind, Picks: []agentPick{
+					{TMDBID: 550, MediaType: "movie", Title: "Fight Club"},
+				}},
+				agentEvent{Type: "done"},
+			)
+			loadCtx := func(context.Context, string) (chatContext, error) {
+				return chatContext{Region: "US", Providers: []int{8}}, nil
+			}
+			srv, token := newChatTestServer(t, loadCtx, callAgent, noopLoadVerdicts)
+			conn := dialChat(t, srv, mintTicket(t, srv, token))
+
+			wsjson.Write(t.Context(), conn, inboundMessage{Type: "message", Turn: "t1", Text: "a heist movie", Conversation: testConversationID})
+			var results outboundEvent
+			for range 3 { // "interpreting", "results", then "done"
+				var ev outboundEvent
+				if err := wsjson.Read(t.Context(), conn, &ev); err != nil {
+					t.Fatal(err)
+				}
+				if ev.Type == "results" {
+					results = ev
+				}
+			}
+			if string(results.Search) != tc.want {
+				t.Errorf("search = %s, want %q", results.Search, tc.want)
+			}
+		})
 	}
 }
