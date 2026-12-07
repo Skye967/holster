@@ -225,6 +225,25 @@ def test_resolution_is_cached_across_calls() -> None:
     assert fake.count("/search/person") == 1
 
 
+def test_name_cache_drops_its_least_recently_used_entry_when_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tmdb, "CACHE_MAX_ENTRIES", 2)
+    fake = FakeTMDB()
+    fake.ok("/search/person", PERSON)
+
+    client = fake.client()
+    for name in ("first", "second", "first", "third"):
+        run(client.discover(media_type="movie", watch_region="US", cast=[name]))
+    assert fake.count("/search/person") == 3
+
+    run(client.discover(media_type="movie", watch_region="US", cast=["first"]))
+    assert fake.count("/search/person") == 3  # used since "second", so kept
+
+    run(client.discover(media_type="movie", watch_region="US", cast=["second"]))
+    assert fake.count("/search/person") == 4  # least recently used, dropped
+
+
 def test_is_keyword_resolved_reflects_the_cache() -> None:
     fake = FakeTMDB()
     fake.ok("/search/keyword", KEYWORD)
@@ -369,6 +388,26 @@ def test_title_details_is_cached_across_calls() -> None:
     run(client.title_details(media_type="movie", tmdb_id=101))
 
     assert fake.count("/movie/101") == 1
+
+
+def test_title_details_cache_drops_its_least_recently_used_entry_when_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tmdb, "CACHE_MAX_ENTRIES", 2)
+    fake = FakeTMDB()
+    for tmdb_id in (1, 2, 3):
+        fake.ok(
+            f"/movie/{tmdb_id}",
+            {"id": tmdb_id, "runtime": 100, "credits": {"cast": []}},
+        )
+
+    client = fake.client()
+    for tmdb_id in (1, 2, 1, 3, 1):
+        run(client.title_details(media_type="movie", tmdb_id=tmdb_id))
+    assert fake.count("/movie/1") == 1  # used since 2, so kept
+
+    run(client.title_details(media_type="movie", tmdb_id=2))
+    assert fake.count("/movie/2") == 2  # least recently used, dropped
 
 
 def test_title_details_bad_media_type_rejected() -> None:

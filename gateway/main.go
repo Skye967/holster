@@ -139,9 +139,11 @@ type Handler struct {
 	// test lowering it mutates one handler rather than process state — the
 	// latter can never run in parallel with another guest test.
 	guestTurnCap int
-	// chat.go's per-IP guest message rate limit — a field for
+	// chat.go's per-guest message rate limit — a field for
 	// the same reason as guestTurnCap above.
-	guestLimiters *guestRateLimiters
+	guestLimiters *rateLimiters
+	// results.go's per-caller page rate limit — a field for the same reason.
+	pageLimiters *rateLimiters
 
 	// providers.go: the region catalog cache and the per-user
 	// subscription write, injected the same way as ensureUser/loadChatCtx
@@ -160,6 +162,10 @@ type Handler struct {
 	// callAgent above.
 	loadWatchlistItems func(ctx context.Context, userID string) ([]watchlistItem, error)
 	callAgentTitles    agentTitlesCaller
+
+	// results.go: one page of a search, from the agent — injected the same
+	// way as callAgentTitles above.
+	callAgentResultsPage agentResultsPageCaller
 
 	// conversations.go: one conversation's history (for seeding a
 	// WS connection when the browser names it) and paired turns (for GET
@@ -195,6 +201,7 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 	saveVerdict func(ctx context.Context, userID string, tmdbID int, mediaType string, verdict *string, expectedVerdict string) error,
 	loadWatchlistItems func(ctx context.Context, userID string) ([]watchlistItem, error),
 	callAgentTitles agentTitlesCaller,
+	callAgentResultsPage agentResultsPageCaller,
 	loadConversation func(ctx context.Context, userID, conversationID string) ([]historyTurn, []agentTitleRef, error),
 	loadConversationTurns func(ctx context.Context, userID, conversationID string) ([]conversationTurn, bool, error),
 	saveMessages func(ctx context.Context, userID, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error),
@@ -244,6 +251,9 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 	if callAgentTitles == nil {
 		return nil, errors.New("no watchlist agent caller configured")
 	}
+	if callAgentResultsPage == nil {
+		return nil, errors.New("no results page agent caller configured")
+	}
 	if loadConversation == nil {
 		return nil, errors.New("no conversation loader configured")
 	}
@@ -286,7 +296,8 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 		tickets:                   newChatTicketStore(),
 		conversationDeletions:     newConversationDeletions(),
 		guestTurnCap:              defaultGuestTurnCap,
-		guestLimiters:             newGuestRateLimiters(rootCtx, defaultGuestRateLimit, defaultGuestRateBurst, defaultGuestLimiterIdleTTL, defaultGuestLimiterSweepInterval),
+		guestLimiters:             newRateLimiters(rootCtx, defaultGuestRateLimit, defaultGuestRateBurst, defaultLimiterIdleTTL, defaultLimiterSweepInterval),
+		pageLimiters:              newRateLimiters(rootCtx, defaultPageRateLimit, defaultPageRateBurst, defaultLimiterIdleTTL, defaultLimiterSweepInterval),
 		originPatterns:            origins,
 		rootCtx:                   rootCtx,
 		loadProviders:             loadProviders,
@@ -295,6 +306,7 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 		saveVerdict:               saveVerdict,
 		loadWatchlistItems:        loadWatchlistItems,
 		callAgentTitles:           callAgentTitles,
+		callAgentResultsPage:      callAgentResultsPage,
 		loadConversation:          loadConversation,
 		loadConversationTurns:     loadConversationTurns,
 		saveMessages:              saveMessages,
@@ -632,7 +644,9 @@ func routeMux(routes map[string]http.HandlerFunc) (*http.ServeMux, string) {
 // route and does live on api.
 //
 // /guest/ is the browser-facing public surface (chat.go's "Guests"): CORS
-// like /api/, no auth, and nothing on it may touch a user-scoped table.
+// like /api/, no auth, and nothing on it may touch a user-scoped table. A
+// route guarded by a per-caller limiter must refuse what a cross-site page
+// can send without a preflight (guestResultsPage's Content-Type check).
 func (h *Handler) routes() http.Handler {
 	api, apiMethods := routeMux(map[string]http.HandlerFunc{
 		"GET /api/example":                          h.example,
@@ -645,12 +659,14 @@ func (h *Handler) routes() http.Handler {
 		"PUT /api/verdicts/{mediaType}/{tmdbID}":    h.setVerdict,
 		"DELETE /api/verdicts/{mediaType}/{tmdbID}": h.setVerdict,
 		"GET /api/watchlist":                        h.watchlist,
+		"POST /api/results/page":                    h.resultsPage,
 		"GET /api/chat/history/{conversationID}":    h.chatHistory,
 		"GET /api/conversations":                    h.conversations,
 		"DELETE /api/conversations/{id}":            h.deleteConversationHandler,
 	})
 	guest, guestMethods := routeMux(map[string]http.HandlerFunc{
-		"GET /guest/providers": h.guestProviders,
+		"GET /guest/providers":     h.guestProviders,
+		"POST /guest/results/page": h.guestResultsPage,
 	})
 
 	root := http.NewServeMux()
@@ -795,6 +811,7 @@ func main() {
 		loadProviders(db, newAgentProviderCaller(agentClient, agentURL)), saveSubscription(db),
 		loadVerdicts(db), saveVerdict(db),
 		loadWatchlistItems(db), newAgentTitlesCaller(agentClient, agentURL),
+		newAgentResultsPageCaller(agentClient, agentURL),
 		loadConversation(db), loadConversationTurns(db), saveMessages(db),
 		loadConversationSummaries(db), deleteConversation(db),
 		webhookSecret, deleteUser(db), updateUserEmail(db))

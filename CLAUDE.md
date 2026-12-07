@@ -84,10 +84,13 @@ survivable.
   set; the destination may not. A *search term* is the one exception, and it is a
   narrow one: the model may name a person, a keyword, or a title, and that name
   reaches TMDB as a `query` value inside a path built here. It chooses what to look
-  for, never where to look, and every row that comes back is a real TMDB row. The
-  turn is a graph with no cycle, bounded to two model calls, and only the first is
-  offered tools, so nothing read within a turn after the user's message — TMDB overviews
-  included — can pick an action. History from earlier turns reaches both calls, and the
+  for, never where to look, and every row that comes back is a real TMDB row. A
+  search the browser sends back to page through (`POST /api/results/page` and
+  `/guest/results/page`) carries names too — any a user could type, not only ones a
+  model chose — and they reach TMDB the same way, as `query` values in a path built
+  here. The turn is a graph with no cycle, bounded to two model calls, and only the
+  first is offered tools, so nothing read within a turn after the user's message — TMDB
+  overviews included — can pick an action. History from earlier turns reaches both calls, and the
   first can act on it; there the declared list is the bound. History is text only — each
   turn's words, never its tool results — so an earlier turn's overviews never reach that
   choice. `Turn` in `holster_catalog/turn.py` and `historyTurn` in `gateway/chat.go` hold
@@ -117,8 +120,9 @@ survivable.
   path matching can diverge from how Next routes requests, leaving protected
   resources reachable.
 - **A guest is a browser with no session, and the gateway is what keeps it honest.**
-  Guests get Connections (a cookie) and Chat (`/ws/chat?guest=1`, nothing persisted);
-  everything user-scoped is a sign-in prompt. The gateway's `/guest/` prefix and the
+  Guests get Connections (a cookie) and Chat (`/ws/chat?guest=1` and its results pages
+  through `/guest/results/page`, nothing persisted); everything user-scoped is a
+  sign-in prompt. The gateway's `/guest/` prefix and the
   guest socket may never touch a user-scoped table — see `ARCHITECTURE.md`.
 
 ## Scope

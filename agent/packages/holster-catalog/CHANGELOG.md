@@ -5,6 +5,14 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.5.1 - 2026-12-07
+
+### Fixed
+
+- `TMDBClient`'s person, keyword and title-details caches hold at most 10,000 entries
+  each, dropping the least recently used first. They were unbounded, and a results
+  page's names and titles come from the caller.
+
 ## 0.5.0 - 2026-12-06
 
 ### Added
