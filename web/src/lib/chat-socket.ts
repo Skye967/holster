@@ -72,6 +72,10 @@ export interface AgentPick {
 // `note` is `relaxed` said in a sentence — the agent composes it (holster_catalog's
 // _relaxed_note) and it is what gets rendered; `relaxed` stays alongside as
 // the machine-readable form. Both are `omitempty`, so both are optional here.
+// `search` is the turn's search as the agent read it, on a search's results
+// frame only (never a lookup's): opaque here, never inspected, and sent back
+// verbatim with `relaxed` to page through everything it matched
+// (lib/results.ts). Also `omitempty`.
 export type ChatEvent =
   | { type: "reply"; turn: string; text: string }
   | { type: "interpreting"; turn: string; text: string }
@@ -81,6 +85,7 @@ export type ChatEvent =
       picks: AgentPick[]
       relaxed?: string[]
       note?: string
+      search?: unknown
     }
   | { type: "token"; turn: string; text: string }
   | { type: "error"; turn: string; text: string }

@@ -16,6 +16,11 @@ interface ChatSessionContextValue {
   // Decided once, server-side, in chat/layout.tsx — the panel reads it from
   // here rather than from Clerk's client state so there is one source.
   guest: boolean
+  // null for an account; a guest's ticked services otherwise. The cookie
+  // that holds them is httpOnly, so client code gets them only as a prop the
+  // server passes; exposed here for all-results-dialog.tsx, which sends them
+  // with each page.
+  guestProviders: number[] | null
   // True after a dropped guest socket has been replaced: the turns are still
   // on screen but the new socket carries none of them (chat.go's "Guests").
   guestContextLost: boolean
@@ -136,6 +141,7 @@ export function ChatSessionProvider({
         setListener,
         clearListener,
         guest: guestProviders !== null,
+        guestProviders,
         guestContextLost,
         activeTurn,
       }}
