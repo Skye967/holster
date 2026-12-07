@@ -999,6 +999,7 @@ def test_all_is_the_public_api() -> None:
         "RegionProvider",
         "RelaxedConstraint",
         "Results",
+        "ResultsPageRequest",
         "SearchArgs",
         "TMDBClient",
         "TMDBUnavailable",
@@ -1013,6 +1014,7 @@ def test_all_is_the_public_api() -> None:
         "build_turn",
         "enrich_watchlist",
         "google_composer",
+        "results_page",
         "stream_turn",
     ]
     assert all(hasattr(holster_catalog, name) for name in holster_catalog.__all__)

@@ -118,7 +118,7 @@ a handful of perfect scores would lead it, and `newest` carries `MIN_VOTE_COUNT_
 week's releases and drops titles with almost no votes. Multiple cast or
 crew names mean *all* of them; multiple mood keywords mean *any*, because TMDB's tag
 data is far too sparse to survive an AND. Subscription queries ask for `flatrate` only,
-which TMDB does not hold a rental store's id to (see the comment in `discover()`); a
+which TMDB does not hold a rental store's id to (see the comment in `discover_page()`); a
 caller wanting rentals asks for them by name (`monetization="rent"`), which filters on
 `rent|buy` and carries no provider list — passing one raises. No
 results is an empty list; only TMDB being unreachable or 429/5xx

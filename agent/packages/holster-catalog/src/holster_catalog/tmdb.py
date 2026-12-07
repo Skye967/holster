@@ -76,6 +76,9 @@ MIN_VOTE_COUNT_NEWEST = 10
 # request to find out — a page short of this is the last one.
 PAGE_SIZE = 20
 
+# The last page of a discover query TMDB serves.
+LAST_PAGE = 500
+
 REQUEST_TIMEOUT = 10.0
 MAX_RETRIES = 2
 MAX_RETRY_WAIT = 10.0
@@ -85,7 +88,7 @@ MediaType = Literal["movie", "tv"]
 # deliberately not offered: it is a rolling trend metric, not a quality one, and
 # there is no request it answers better — even "what's new" reads better by vote
 # count.
-# "newest" is not a TMDB string: discover() translates it to the media type's
+# "newest" is not a TMDB string: discover_page() translates it to the media type's
 # own release-date sort.
 DiscoverSort = Literal["vote_count.desc", "vote_average.desc", "newest"]
 # How a discover query is asked to treat availability. "subscription" pairs
@@ -192,6 +195,14 @@ class Title(TypedDict):
     genre_ids: list[int]
 
 
+class DiscoverPage(TypedDict):
+    results: list[Title]
+    # TMDB's own counts for the whole query. total_pages can exceed LAST_PAGE,
+    # the last page TMDB serves.
+    total_pages: int
+    total_results: int
+
+
 class Provider(TypedDict):
     provider_id: int
     provider_name: str
@@ -251,8 +262,8 @@ def _validate_region(region: str) -> None:
 
 
 def _validate_page(page: int) -> None:
-    if not 1 <= page <= 500:
-        raise ValueError(f"page must be between 1 and 500, got {page}")
+    if not 1 <= page <= LAST_PAGE:
+        raise ValueError(f"page must be between 1 and {LAST_PAGE}, got {page}")
 
 
 def _validate_year(year: int) -> None:
@@ -541,16 +552,16 @@ class TMDBClient:
     def is_keyword_resolved(self, name: str) -> bool:
         """True if `name` resolved to a real TMDB keyword — i.e. a query
         using it actually filtered on something. Never triggers a lookup:
-        the cache it reads is only populated by discover() calls, so only
-        call this for a name the current request has already passed through
-        discover(). Calling it before that conflates "not yet looked up"
-        with "failed to resolve" — both read as False."""
+        the cache it reads is only populated by discover_page() (which
+        discover() calls), so only call this for a name the current request
+        has already passed through it. Calling it before that conflates "not
+        yet looked up" with "failed to resolve" — both read as False."""
         return self._keyword_ids.get(name.strip().lower()) is not None
 
     def is_person_resolved(self, name: str) -> bool:
         """True if `name` resolved to a real TMDB person. Same cache-only
         contract as is_keyword_resolved above — call it only for a name the
-        current request has already passed through discover()."""
+        current request has already passed through discover_page()."""
         return self._person_ids.get(name.strip().lower()) is not None
 
     async def _resolve_into(
@@ -568,7 +579,7 @@ class TMDBClient:
         TMDB reads "," as AND and "|" as OR, so ``join`` is which of those a
         multi-value constraint means. It defaults to AND because that is what
         naming two people means — "with Hanks and Ryan" is both, not either —
-        and only ``with_keywords`` passes "|". See discover()."""
+        and only ``with_keywords`` passes "|". See discover_page()."""
         if not names:
             return
         resolved = await gather_all(*(self._resolve_name(kind, n) for n in names))
@@ -617,7 +628,7 @@ class TMDBClient:
             if isinstance(r, dict) and r.get("media_type") in ("movie", "tv")
         ]
 
-    async def discover(
+    async def discover_page(
         self,
         *,
         media_type: MediaType,
@@ -636,7 +647,7 @@ class TMDBClient:
         sort_by: DiscoverSort = "vote_count.desc",
         monetization: Monetization = "subscription",
         page: int = 1,
-    ) -> list[Title]:
+    ) -> DiscoverPage:
         """The workhorse. TMDB applies every hard constraint here; the model's
         job is to rank what comes back, never to recall titles itself.
 
@@ -760,7 +771,52 @@ class TMDBClient:
             params[f"{date_field}.lte"] = f"{release_year_lte}-12-31"
 
         data = await self._get(f"/discover/{media_type}", params)
-        return [_trim_title(r, media_type) for r in data.get("results", [])]
+        return {
+            "results": [_trim_title(r, media_type) for r in data.get("results", [])],
+            "total_pages": data.get("total_pages", 0),
+            "total_results": data.get("total_results", 0),
+        }
+
+    async def discover(
+        self,
+        *,
+        media_type: MediaType,
+        watch_region: str,
+        watch_providers: list[int] | None = None,
+        cast: list[str] | None = None,
+        crew: list[str] | None = None,
+        keywords: list[str] | None = None,
+        without_keywords: list[str] | None = None,
+        genres: list[str] | None = None,
+        without_genres: list[str] | None = None,
+        max_runtime_minutes: int | None = None,
+        release_year_gte: int | None = None,
+        release_year_lte: int | None = None,
+        released_since: date | None = None,
+        sort_by: DiscoverSort = "vote_count.desc",
+        monetization: Monetization = "subscription",
+        page: int = 1,
+    ) -> list[Title]:
+        """discover_page()'s rows alone, for a caller with no use for the totals."""
+        found = await self.discover_page(
+            media_type=media_type,
+            watch_region=watch_region,
+            watch_providers=watch_providers,
+            cast=cast,
+            crew=crew,
+            keywords=keywords,
+            without_keywords=without_keywords,
+            genres=genres,
+            without_genres=without_genres,
+            max_runtime_minutes=max_runtime_minutes,
+            release_year_gte=release_year_gte,
+            release_year_lte=release_year_lte,
+            released_since=released_since,
+            sort_by=sort_by,
+            monetization=monetization,
+            page=page,
+        )
+        return found["results"]
 
     async def title_details(
         self, *, media_type: MediaType, tmdb_id: int

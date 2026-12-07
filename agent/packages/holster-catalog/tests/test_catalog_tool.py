@@ -44,6 +44,7 @@ from holster_catalog.catalog_tool import (
     RankedPick,
     RankResult,
     RelaxedConstraint,
+    ResultsPageRequest,
     SearchArgs,
     TitleRef,
     TitleVerdict,
@@ -60,12 +61,14 @@ from holster_catalog.catalog_tool import (
     _window_start,
     _with_target_count,
     _with_taste,
+    discover_kwargs,
     enrich_known_title,
     enrich_watchlist,
     find_candidates,
     finish_search,
     google_composer,
     lookup_title,
+    results_page,
 )
 from holster_catalog.testing import (
     COMPOSED_TEXT,
@@ -3992,3 +3995,252 @@ def test_nothing_found_names_the_window_once() -> None:
         "Nothing matched, even after loosening the release date. Try a "
         "different request."
     )
+
+
+# --- a page of a search ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("dropped", "fields"),
+    [
+        ("keywords", {"keywords"}),
+        ("runtime", {"max_runtime_minutes"}),
+        ("year", {"release_year_gte", "release_year_lte"}),
+        ("genres", {"genres"}),
+    ],
+)
+def test_discover_kwargs_drops_each_relaxed_constraint(
+    dropped: RelaxedConstraint, fields: set[str]
+) -> None:
+    args = make_intent(
+        keywords=["heist"],
+        genres=["Crime"],
+        max_runtime_minutes=100,
+        release_year_gte=1990,
+        release_year_lte=1999,
+    )
+
+    asked = discover_kwargs(args, [], "US", [8], TODAY)
+    widened = discover_kwargs(args, [dropped], "US", [8], TODAY)
+
+    assert all(asked[f] is not None for f in fields)  # type: ignore[literal-required]
+    assert all(widened[f] is None for f in fields)  # type: ignore[literal-required]
+    assert {k: v for k, v in widened.items() if k not in fields} == {
+        k: v for k, v in asked.items() if k not in fields
+    }
+
+
+@pytest.mark.parametrize(
+    ("relaxed", "days"),
+    [
+        ([], 91),
+        (["last_3_months"], 182),
+        (["last_3_months", "last_6_months"], 365),
+        (["last_3_months", "last_6_months", "last_year"], None),
+        # From the browser: repeated or out of order reads as the widest step.
+        (["last_6_months", "last_3_months", "last_3_months"], 365),
+    ],
+)
+def test_discover_kwargs_windows_each_step_from_today(
+    relaxed: list[RelaxedConstraint], days: int | None
+) -> None:
+    query = discover_kwargs(make_intent(recent=True), relaxed, "US", [8], TODAY)
+
+    expected = None if days is None else TODAY - timedelta(days=days)
+    assert query["released_since"] == expected
+
+
+def test_discover_kwargs_rent_carries_no_provider_list() -> None:
+    rent = discover_kwargs(make_intent(monetization="rent"), [], "US", [8], TODAY)
+    sub = discover_kwargs(make_intent(), [], "US", [8], TODAY)
+
+    assert rent["watch_providers"] is None
+    assert rent["monetization"] == "rent"
+    assert sub["watch_providers"] == [8]
+
+
+def _page_of(
+    client: TMDBClient,
+    intent: SearchArgs,
+    *,
+    relaxed: Sequence[RelaxedConstraint] = (),
+    page: int = 1,
+    watch_providers: list[int] | None = None,
+) -> dict[str, Any]:
+    return run(
+        results_page(
+            client,
+            intent=intent,
+            relaxed=relaxed,
+            page=page,
+            watch_region="GB",
+            watch_providers=[8] if watch_providers is None else watch_providers,
+            today=TODAY,
+        )
+    )
+
+
+def test_results_page_returns_one_enriched_page_with_totals() -> None:
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok(
+        "/discover/movie",
+        {**_page(101, 102), "total_pages": 62, "total_results": 1240},
+    )
+    netflix = {"provider_id": 8, "provider_name": "Netflix"}
+    fake_tmdb.ok(
+        "/movie/101/watch/providers",
+        {"results": {"US": {"flatrate": []}, "GB": {"flatrate": [netflix]}}},
+    )
+
+    out = _page_of(fake_tmdb.client(), make_intent(), page=2)
+
+    assert out["page"] == 2
+    assert out["total_pages"] == 62
+    assert out["total_results"] == 1240
+    assert [p["tmdb_id"] for p in out["picks"]] == [101, 102]
+    assert all(p["blurb"] == "" for p in out["picks"])
+    params = fake_tmdb.params_for("/discover/movie")
+    assert params["page"] == "2"
+    assert params["watch_region"] == "GB"
+    assert params["with_watch_providers"] == "8"
+    # Availability is read for the caller's region.
+    assert [p["provider_id"] for p in out["picks"][0]["available_on"]] == [8]
+
+
+def test_results_page_stops_total_pages_at_the_last_page_tmdb_serves() -> None:
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok(
+        "/discover/movie", {**_page(101), "total_pages": 640, "total_results": 12790}
+    )
+
+    out = _page_of(fake_tmdb.client(), make_intent())
+
+    assert out["total_pages"] == 500
+    assert out["total_results"] == 12790
+
+
+def test_results_page_with_no_providers_is_an_empty_page() -> None:
+    fake_tmdb = FakeTMDB()
+
+    out = _page_of(fake_tmdb.client(), make_intent(), watch_providers=[])
+
+    assert out == {"picks": [], "page": 1, "total_pages": 0, "total_results": 0}
+    assert fake_tmdb.requests == []
+
+
+def test_results_page_rents_with_no_providers() -> None:
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/discover/movie", _page(101))
+
+    out = _page_of(
+        fake_tmdb.client(), make_intent(monetization="rent"), watch_providers=[]
+    )
+
+    assert [p["tmdb_id"] for p in out["picks"]] == [101]
+    assert "with_watch_providers" not in fake_tmdb.params_for("/discover/movie")
+
+
+def test_results_page_keeps_a_degraded_row_degraded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/discover/movie", _page(101))
+    fake_tmdb.queue(
+        "/movie/101/watch/providers", *[httpx2.Response(503) for _ in range(3)]
+    )
+
+    [pick] = _page_of(fake_tmdb.client(), make_intent())["picks"]
+
+    assert pick["tmdb_id"] == 101
+    assert pick["available_on"] is None
+    assert pick["rent_on"] is None
+
+
+def test_results_page_replays_the_widened_query_the_turn_ran() -> None:
+    """The page is the turn's last rung, vote floor and window included."""
+    client, seen = _windowed_tmdb({91: [[101]], 182: [[201]], 365: [[301, 302, 303]]})
+    found = _find_recent(client, max_runtime_minutes=90)
+    last_rung = seen[-1]
+
+    _page_of(
+        client,
+        make_intent(recent=True, max_runtime_minutes=90),
+        relaxed=found.relaxed,
+        page=3,
+    )
+
+    page = seen[-1]
+    assert found.relaxed == ["runtime", "last_3_months", "last_6_months"]
+    assert page.pop("page") == "3"
+    last_rung.pop("page")
+    page["watch_region"] = last_rung["watch_region"]
+    assert page == last_rung
+    assert page["vote_count.gte"] == "10"
+
+
+def _wire_intent(**overrides: Any) -> dict[str, Any]:
+    """The intent event's body, as agent/chat.py's _wire builds it."""
+    return make_intent(**overrides).model_dump(exclude={"reply"}, exclude_none=True)
+
+
+def _page_request(**overrides: Any) -> dict[str, Any]:
+    return {
+        "intent": _wire_intent(recent=True, cast=["Toni Collette"]),
+        "relaxed": ["last_3_months"],
+        "page": 2,
+        "watch_region": "US",
+        "watch_providers": [8],
+        **overrides,
+    }
+
+
+def test_a_turns_intent_is_a_valid_page_request() -> None:
+    req = ResultsPageRequest.model_validate(_page_request())
+
+    assert req.intent.recent
+    assert req.intent.cast == ["Toni Collette"]
+    assert req.relaxed == ["last_3_months"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _page_request(page=0),
+        _page_request(page=501),
+        _page_request(min_vote_count=0),
+        _page_request(intent={**_wire_intent(), "min_vote_count": 0}),
+        _page_request(intent={**_wire_intent(), "reply": "x" * 101}),
+        _page_request(relaxed=["rating"]),
+        _page_request(relaxed=["keywords"] * 11),
+    ],
+)
+def test_a_page_request_outside_its_caps_is_rejected(body: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        ResultsPageRequest.model_validate(body)
+
+
+def test_search_args_trims_its_name_lists() -> None:
+    names = [f"Name {i}" for i in range(12)]
+
+    args = SearchArgs(media_type="movie", keywords=["x" * 101, *names], cast=names)
+
+    assert args.keywords == names[:10]
+    assert args.cast == names[:10]
+
+
+def test_a_page_request_trims_names_like_the_turn() -> None:
+    names = [f"Name {i}" for i in range(11)]
+
+    req = ResultsPageRequest.model_validate(
+        _page_request(intent=_wire_intent() | {"cast": names})
+    )
+
+    assert req.intent.cast == names[:10]
+
+
+def test_trimming_leaves_the_tool_schema_alone() -> None:
+    """A before-validator: the model's tool schema gains no list bound."""
+    cast = SearchArgs.model_json_schema()["properties"]["cast"]
+
+    assert "maxItems" not in cast

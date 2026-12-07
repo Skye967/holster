@@ -67,14 +67,21 @@ import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypedDict, cast
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import SystemMessage
 from langchain_core.prompts import ChatPromptTemplate, PromptTemplate
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from holster_catalog.tmdb import (
+    LAST_PAGE,
     MOVIE_GENRES,
     PAGE_SIZE,
     TV_GENRES,
@@ -98,6 +105,10 @@ logger = logging.getLogger("holster.catalog_tool")
 # SearchArgs.limit's outer bound, which a larger count is clamped to. Not
 # the most a turn shows; that is RESULT_CEILING.
 LIMIT_MAX = 20
+
+# How many names a SearchArgs list keeps, and the longest name it keeps.
+MAX_NAMES = 10
+MAX_NAME_LENGTH = 100
 
 
 # search_catalog's arguments and find_candidates()' input — tmdb.discover()'s
@@ -273,6 +284,33 @@ class SearchArgs(BaseModel):
     def _clamp_runtime(cls, value: Any) -> Any:
         if isinstance(value, int | float) and value < 1:
             return None
+        return value
+
+    # Trimmed, not rejected, like limit: a turn should not fail over an
+    # eleventh synonym. Without a bound, a search could carry any number of
+    # names, each cast, crew or keyword name a TMDB lookup that leaves a
+    # permanent entry in TMDBClient's person and keyword caches — and
+    # results_page() takes a search back from the browser through PageIntent,
+    # which this runs for too. An over-long name is dropped rather than cut:
+    # cut short, it would match nothing anyway.
+    @field_validator(
+        "keywords",
+        "without_keywords",
+        "genres",
+        "without_genres",
+        "cast",
+        "crew",
+        mode="before",
+    )
+    @classmethod
+    def _trim_names(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            kept = [
+                v
+                for v in value
+                if not (isinstance(v, str) and len(v) > MAX_NAME_LENGTH)
+            ]
+            return kept[:MAX_NAMES]
         return value
 
     # Clamped, not dropped like a sub-minute runtime: the year still reaches
@@ -456,6 +494,73 @@ def _window_start(args: SearchArgs, relaxed: Sequence[str], today: date) -> date
     if widest >= len(RECENT_WINDOW_DAYS):
         return None
     return today - timedelta(days=RECENT_WINDOW_DAYS[widest])
+
+
+class DiscoverQuery(TypedDict):
+    """TMDBClient.discover()'s arguments but ``page`` — discover_kwargs' output.
+    A TypedDict so mypy checks every key against discover()'s parameters where
+    it is unpacked."""
+
+    media_type: MediaType
+    watch_region: str
+    watch_providers: list[int] | None
+    monetization: Monetization
+    cast: list[str] | None
+    crew: list[str] | None
+    keywords: list[str] | None
+    without_keywords: list[str] | None
+    genres: list[str] | None
+    without_genres: list[str] | None
+    max_runtime_minutes: int | None
+    release_year_gte: int | None
+    release_year_lte: int | None
+    released_since: date | None
+    sort_by: DiscoverSort
+
+
+def discover_kwargs(
+    args: SearchArgs,
+    relaxed: Sequence[str],
+    watch_region: str,
+    watch_providers: list[int],
+    today: date,
+) -> DiscoverQuery:
+    """The discover() query for a search with the ``relaxed`` constraints
+    dropped. find_candidates() builds every query of its ladder here, and
+    results_page() rebuilds one from the browser's copy of the search, so
+    both build a query by the same rules; a recent search's page measures its
+    window from the day it is asked for.
+
+    A rent query carries no provider list, never a different one: the ticked
+    list is what the user subscribes to, and which of those rents a title is not
+    what "where can I rent this" asks. Renting is never a rung either — the
+    ladder widens a subscription query but never converts it into a rent one.
+    The card is separate: it offers rentals when it has stores to name and the
+    title is confirmed on none of the caller's services
+    (web/src/components/chat/title-card.tsx).
+
+    ``relaxed`` is read as a set, so a repeated or reordered value reads the
+    same; a recent search's window is the widest step it records."""
+    renting = args.monetization == "rent"
+    return {
+        "media_type": args.media_type,
+        "watch_region": watch_region,
+        "watch_providers": None if renting else watch_providers,
+        "monetization": args.monetization,
+        "cast": args.cast or None,
+        "crew": args.crew or None,
+        "keywords": None if "keywords" in relaxed else args.keywords or None,
+        "without_keywords": args.without_keywords or None,
+        "genres": None if "genres" in relaxed else args.genres or None,
+        "without_genres": args.without_genres or None,
+        "max_runtime_minutes": (
+            None if "runtime" in relaxed else args.max_runtime_minutes
+        ),
+        "release_year_gte": None if "year" in relaxed else args.release_year_gte,
+        "release_year_lte": None if "year" in relaxed else args.release_year_lte,
+        "released_since": _window_start(args, relaxed, today),
+        "sort_by": args.sort_by,
+    }
 
 
 # The causes a search can end on, _empty_cause's three. A lookup has the fourth.
@@ -1189,6 +1294,75 @@ async def enrich_watchlist(
     )
 
 
+class PageIntent(SearchArgs):
+    """A search as the browser sends it back: the intent event's SearchArgs,
+    which trims its own name lists (SearchArgs._trim_names). This body is the
+    browser's, not the model's, so it also rejects a field SearchArgs does not
+    have and a reply over 100 characters. limit and reply are accepted and
+    ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reply: str = Field(default="", max_length=100)
+
+
+class ResultsPageRequest(BaseModel):
+    """POST /results/page's request body: a search the turn already ran, the
+    constraints it dropped, and the page wanted. watch_region is the
+    gateway's; watch_providers is an account's saved services, or a guest's
+    as the gateway checked them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intent: PageIntent
+    relaxed: list[RelaxedConstraint] = Field(default_factory=list, max_length=10)
+    page: int = Field(ge=1, le=LAST_PAGE)
+    watch_region: str
+    watch_providers: list[int] = Field(default_factory=list)
+
+
+async def results_page(
+    client: TMDBClient,
+    *,
+    intent: SearchArgs,
+    relaxed: Sequence[RelaxedConstraint],
+    page: int,
+    watch_region: str,
+    watch_providers: list[int],
+    today: date,
+) -> dict[str, Any]:
+    """One page of a search, in TMDB's order, every row enriched as a pick
+    with no blurb. No model call and nothing excluded: judged and shown
+    titles appear. The query is discover_kwargs' — the turn's own, widened by
+    ``relaxed`` — so the request carries no vote floor or date bound of its
+    own: both follow from its sort, media type, dates and ``relaxed``, as on
+    the turn. total_pages stops at LAST_PAGE, the last page that can be asked
+    for; total_results is TMDB's own count.
+
+    A subscription query with no providers is an empty page rather than
+    discover_page()'s ValueError: no services is nothing to page, not a caller bug.
+    A TMDB failure on the page itself raises; one row's enrichment failing
+    degrades that row, as on a turn's picks."""
+    query = discover_kwargs(intent, relaxed, watch_region, watch_providers, today)
+    # [] and not None: None is a rent query, which carries no provider list.
+    if query["watch_providers"] == []:
+        return {"picks": [], "page": page, "total_pages": 0, "total_results": 0}
+    found = await client.discover_page(**query, page=page)
+    wanted = set(watch_providers)
+    picks = await gather_all(
+        *(
+            _enrich_pick(client, watch_region, wanted, t, blurb="")
+            for t in found["results"]
+        )
+    )
+    return {
+        "picks": picks,
+        "page": page,
+        "total_pages": min(found["total_pages"], LAST_PAGE),
+        "total_results": found["total_results"],
+    }
+
+
 # What one liked-title lookup gets. tmdb._get retries a transient failure
 # twice with backoff, so an unbounded one can burn ~50s -- well past the
 # gateway's 30s turnDeadline, which fails the whole turn: the user waits
@@ -1436,40 +1610,11 @@ async def find_candidates(
     limit = min(args.limit, RESULT_CEILING)
     floor = min(RESULT_FLOOR, limit)
 
-    # Mutable locals for the soft constraints, cleared one at a time below.
-    # The three ints are copied by value; `keywords`/`genres` alias their
-    # args fields — always rebind (`keywords = []`), never mutate in place,
-    # or the change leaks into the caller's `args`.
-    max_runtime_minutes = args.max_runtime_minutes
-    release_year_gte = args.release_year_gte
-    release_year_lte = args.release_year_lte
-    keywords = args.keywords
-    genres = args.genres
-    released_since = _window_start(args, [], today)
-
-    # Never a rung: the ladder widens a subscription query but never converts
-    # it into a rent one, which would answer a question the user did not ask.
-    # Says nothing about the card, which offers rentals whenever it has stores
-    # to name and the title isn't on the caller's services (title-card.tsx).
-    renting = args.monetization == "rent"
-
-    async def discover(page: int = 1) -> list[Title]:
+    async def discover(
+        dropped: Sequence[RelaxedConstraint], page: int = 1
+    ) -> list[Title]:
         return await client.discover(
-            media_type=args.media_type,
-            watch_region=watch_region,
-            watch_providers=None if renting else watch_providers,
-            monetization=args.monetization,
-            cast=args.cast or None,
-            crew=args.crew or None,
-            keywords=keywords or None,
-            without_keywords=args.without_keywords or None,
-            genres=genres or None,
-            without_genres=args.without_genres or None,
-            max_runtime_minutes=max_runtime_minutes,
-            release_year_gte=release_year_gte,
-            release_year_lte=release_year_lte,
-            released_since=released_since,
-            sort_by=args.sort_by,
+            **discover_kwargs(args, dropped, watch_region, watch_providers, today),
             page=page,
         )
 
@@ -1559,7 +1704,9 @@ async def find_candidates(
                     batch = range(
                         page, min(page + DISCOVER_BATCH_PAGES, MAX_DISCOVER_PAGES + 1)
                     )
-                    tasks = [asyncio.create_task(discover(page=p)) for p in batch]
+                    tasks = [
+                        asyncio.create_task(discover(relaxed, page=p)) for p in batch
+                    ]
                     # Awaited in page order, not as they complete, and absorbed
                     # one at a time: `candidates` order is TMDB's own ranking,
                     # which the rank call reads and the exact-match top-up walks in
@@ -1607,7 +1754,7 @@ async def find_candidates(
     #
     # Page 1 is read whatever the budget has left: it is the answer, not the
     # widening, so only what follows it is bounded.
-    rows = await discover(page=1)
+    rows = await discover(relaxed)
     absorb(rows, 0)
 
     # Everything that widens the answer, under one deadline: an in-flight
@@ -1625,31 +1772,31 @@ async def find_candidates(
             if len(rows) == PAGE_SIZE:
                 await page_rung(0)
 
-            # Adding a rung, in order: guard on the field's own falsy value
-            # (`is not None` for an int, truthiness for a list) *and* on the
-            # constraint having actually reached TMDB — clearing one that was
-            # already dropped re-sends an identical query and claims a drop
-            # that never happened. Put that cheap guard before thin(), which
-            # walks the candidate list. Number the rung `len(relaxed) + 1`, not
-            # a literal, so reordering can't duplicate one; rung 0 is the query
-            # as asked. absorb() the rows, never assign them. Each rung is
-            # guarded on its own constraint having actually reached TMDB, so a
-            # drop that would re-send an identical query never fires.
-            keywords_applied = any(client.is_keyword_resolved(k) for k in keywords)
+            # Adding a rung, in order: add its value to RelaxedConstraint and
+            # what dropping it means to discover_kwargs. Guard on the `args`
+            # field *and* on the constraint having actually reached TMDB —
+            # dropping one that never applied re-sends an identical query and
+            # claims a drop that never happened. Put that cheap guard before
+            # thin(), which walks the candidate list. Query with
+            # `[*relaxed, value]`, absorb() the rows, never assign them, and
+            # only then append the value: a timeout during the call must not
+            # record a widening whose rows never arrived. Number the rung
+            # `len(relaxed) + 1`, not a literal, so reordering can't duplicate
+            # one; rung 0 is the query as asked.
+            keywords_applied = any(client.is_keyword_resolved(k) for k in args.keywords)
             if keywords_applied and thin():
-                keywords = []
-                absorb(await discover(), len(relaxed) + 1)
+                absorb(await discover([*relaxed, "keywords"]), len(relaxed) + 1)
                 relaxed.append("keywords")
 
-            if max_runtime_minutes is not None and thin():
-                max_runtime_minutes = None
-                absorb(await discover(), len(relaxed) + 1)
+            if args.max_runtime_minutes is not None and thin():
+                absorb(await discover([*relaxed, "runtime"]), len(relaxed) + 1)
                 relaxed.append("runtime")
 
-            year_is_set = release_year_gte is not None or release_year_lte is not None
+            year_is_set = (
+                args.release_year_gte is not None or args.release_year_lte is not None
+            )
             if year_is_set and thin():
-                release_year_gte = release_year_lte = None
-                absorb(await discover(), len(relaxed) + 1)
+                absorb(await discover([*relaxed, "year"]), len(relaxed) + 1)
                 relaxed.append("year")
 
             # A recent search's window widens a step at a time rather than
@@ -1659,11 +1806,10 @@ async def find_candidates(
             # which ends the ladder, still leaves the step in `relaxed` and
             # the note says how far back the search went.
             for step in _WINDOW_STEPS:
-                if released_since is None or not thin():
+                if _window_start(args, relaxed, today) is None or not thin():
                     break
-                released_since = _window_start(args, [*relaxed, step], today)
                 rung = len(relaxed) + 1
-                step_rows = await discover()
+                step_rows = await discover([*relaxed, step])
                 absorb(step_rows, rung)
                 relaxed.append(step)
                 if len(step_rows) == PAGE_SIZE:
@@ -1690,10 +1836,11 @@ async def find_candidates(
             # _genres_into before the request goes out. Clearing it then re-sends an
             # identical query and tells the user their genre was widened when it was
             # never applied.
-            genres_applied = any(is_genre_resolved(args.media_type, g) for g in genres)
+            genres_applied = any(
+                is_genre_resolved(args.media_type, g) for g in args.genres
+            )
             if genres_applied and subject_remains and thin():
-                genres = []
-                absorb(await discover(), len(relaxed) + 1)
+                absorb(await discover([*relaxed, "genres"]), len(relaxed) + 1)
                 relaxed.append("genres")
     except TimeoutError:
         logger.warning(
