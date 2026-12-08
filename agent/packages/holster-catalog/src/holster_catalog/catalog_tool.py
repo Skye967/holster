@@ -1212,8 +1212,8 @@ async def lookup_title(
     every /chat pick.
 
     No rank call runs: there is nothing to rank. Picks carry no blurb either,
-    since nothing here is explaining a fit; title-card.tsx omits the line when
-    it is empty.
+    since nothing here is explaining a fit; title-card.tsx shows the overview
+    in its place.
 
     Returns [] when nothing carried the name, TMDB returning nothing at all
     included; the graph routes that to the compose node rather than presenting
