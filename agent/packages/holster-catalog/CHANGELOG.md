@@ -5,6 +5,23 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.6.0 - 2026-12-08
+
+### Changed
+
+- A search below the result floor widens only its mood keywords, then a `recent`
+  search's release-date window. Genres, a year and a runtime are never dropped, so a
+  search they leave short shows what it found.
+- A search with neither a resolved keyword nor a `recent` window pages under the whole
+  `LADDER_BUDGET_SECONDS`, not `PAGING_BUDGET_SECONDS`, since it has no rung to save
+  time for.
+
+### Removed
+
+- `"runtime"`, `"year"` and `"genres"` from `RelaxedConstraint`, so a
+  `ResultsPageRequest` carrying one in `relaxed` is rejected.
+- `TMDBClient.is_person_resolved()`.
+
 ## 0.5.1 - 2026-12-07
 
 ### Fixed

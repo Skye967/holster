@@ -214,6 +214,15 @@ def test_unresolved_name_is_dropped_not_fatal() -> None:
     assert "with_cast" not in fake.params_for("/discover/movie")
 
 
+def test_a_genre_outside_the_media_types_table_is_dropped_not_sent() -> None:
+    """TV has no `horror`, so a TV search naming it searches without a genre."""
+    fake = FakeTMDB()
+
+    run(fake.client().discover(media_type="tv", watch_region="US", genres=["horror"]))
+
+    assert "with_genres" not in fake.params_for("/discover/tv")
+
+
 def test_resolution_is_cached_across_calls() -> None:
     fake = FakeTMDB()
     fake.ok("/search/person", PERSON)

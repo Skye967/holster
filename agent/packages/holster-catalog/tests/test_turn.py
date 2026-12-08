@@ -233,8 +233,8 @@ def test_no_candidates_after_ladder_emits_a_message_naming_what_was_relaxed() ->
     fake_tmdb = FakeTMDB()
     # every /discover/movie call returns nothing; keyword resolves so it counts
     fake_tmdb.ok("/search/keyword", {"results": [{"id": 42, "name": "cozy"}]})
-    req = _Req(message="cozy and short")
-    model = scripted(search_call(max_runtime_minutes=90, keywords=["cozy"]))
+    req = _Req(message="something new and cozy")
+    model = scripted(search_call(keywords=["cozy"], recent=True))
 
     composer = RecordingComposer()
     events = asyncio.run(_collect(req, fake_tmdb.client(), model, composer()))
@@ -242,11 +242,11 @@ def test_no_candidates_after_ladder_emits_a_message_naming_what_was_relaxed() ->
     assert [type(e) for e in events] == [Intent, Message]
     assert events[1].text == COMPOSED_TEXT
     # The labels are handed over as the composer's detail, so the sentence can
-    # avoid advising a loosening that already happened. "the mood and how
-    # long", not "the mood, how long" — _human_join, same grammar the
-    # capability answer's provider list uses.
-    assert composer.calls == [("nothing_matched", "the mood and how long")]
-    assert composer.messages == ["cozy and short"]
+    # avoid advising a loosening that already happened. "the mood and the
+    # release date", not "the mood, the release date" — _human_join, same
+    # grammar the capability answer's provider list uses.
+    assert composer.calls == [("nothing_matched", "the mood and the release date")]
+    assert composer.messages == ["something new and cozy"]
     # No candidates, so no rank call.
     assert len(model.calls) == 1
 
@@ -254,12 +254,12 @@ def test_no_candidates_after_ladder_emits_a_message_naming_what_was_relaxed() ->
 def test_nothing_matched_falls_back_to_the_template_naming_what_was_relaxed() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/search/keyword", {"results": [{"id": 42, "name": "cozy"}]})
-    req = _Req(message="cozy and short")
-    model = scripted(search_call(max_runtime_minutes=90, keywords=["cozy"]))
+    req = _Req(message="something new and cozy")
+    model = scripted(search_call(keywords=["cozy"], recent=True))
 
     events = asyncio.run(_collect(req, fake_tmdb.client(), model, failing_compose))
 
-    assert "the mood and how long" in events[1].text
+    assert "the mood and the release date" in events[1].text
 
 
 _EXCHANGES = [
@@ -442,16 +442,17 @@ def test_results_mark_a_lookup_so_history_says_what_happened() -> None:
 
 def test_results_carry_the_note_for_a_widened_search() -> None:
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", {"results": [{"id": 42, "name": "cozy"}]})
     fake_tmdb.ok("/discover/movie", {"results": []})
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
-    req = _Req(message="something short")
-    model = scripted(search_call(max_runtime_minutes=90), rank_reply(101))
+    req = _Req(message="something cozy")
+    model = scripted(search_call(keywords=["cozy"]), rank_reply(101))
 
     events = asyncio.run(_collect(req, fake_tmdb.client(), model))
     results = next(e for e in events if isinstance(e, Results))
 
-    assert results.relaxed == ["runtime"]
-    assert "how long" in results.note
+    assert results.relaxed == ["keywords"]
+    assert "the mood" in results.note
     assert results.picks[0]["blurb"] == "fits"
 
 
@@ -956,7 +957,7 @@ def test_an_outcome_reads_a_text_as_a_message() -> None:
 
 def test_an_outcome_reads_a_result_with_its_note() -> None:
     result = CatalogResult(
-        picks=[{"tmdb_id": 1}, {"tmdb_id": 2}], relaxed=["runtime"], exact_matches=1
+        picks=[{"tmdb_id": 1}, {"tmdb_id": 2}], relaxed=["keywords"], exact_matches=1
     )
 
     outcome = outcome_of({"result": result})
@@ -964,8 +965,8 @@ def test_an_outcome_reads_a_result_with_its_note() -> None:
     assert outcome == Results(
         kind="search",
         picks=result.picks,
-        relaxed=["runtime"],
-        note=_relaxed_note(["runtime"], 1, 2),
+        relaxed=["keywords"],
+        note=_relaxed_note(["keywords"], 1, 2),
         exact_matches=1,
     )
 

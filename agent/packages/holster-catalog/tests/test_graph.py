@@ -197,7 +197,7 @@ def test_a_seen_or_rated_cause_names_nothing_the_ladder_loosened(
 ) -> None:
     found = replace(
         _state()["found"],
-        relaxed=["runtime"],
+        relaxed=["keywords"],
         all_judged=all_judged,
         all_shown=all_shown,
     )
@@ -205,5 +205,5 @@ def test_a_seen_or_rated_cause_names_nothing_the_ladder_loosened(
     assert _empty_outcome(TurnState(intent=make_intent(), found=found)) == (
         cause,
         "",
-        _nothing_found_message(cause, ["runtime"]),
+        _nothing_found_message(cause, ["keywords"]),
     )
