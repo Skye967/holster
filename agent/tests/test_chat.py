@@ -513,17 +513,18 @@ def test_a_search_turn_on_the_wire() -> None:
 
 def test_a_widened_search_on_the_wire() -> None:
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", {"results": [{"id": 42, "name": "heist"}]})
     fake_tmdb.ok("/discover/movie", {"results": []})
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
-    model = scripted(search_call(max_runtime_minutes=90), rank_reply(101))
+    model = scripted(search_call(keywords=["heist"]), rank_reply(101))
 
     assert _wire_turn(model, fake_tmdb) == [
-        {"type": "intent", "intent": {**_INTENT, "max_runtime_minutes": 90}},
+        {"type": "intent", "intent": {**_INTENT, "keywords": ["heist"]}},
         {
             "type": "results",
             "kind": "search",
-            "relaxed": ["runtime"],
-            "note": "Nothing left that matches exactly, so I widened past how long.",
+            "relaxed": ["keywords"],
+            "note": "Nothing left that matches exactly, so I widened past the mood.",
             "picks": [_PICK],
         },
         {"type": "done"},

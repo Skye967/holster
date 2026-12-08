@@ -177,19 +177,19 @@ uv run python -c 'from holster_catalog import build_turn; from holster_catalog.t
 
 The first call — the interpret call — is offered three declared tools and must pick
 exactly one: `search_catalog`, `look_up_title`, or `answer`, for a capability,
-clarifying, chat or off-topic reply. Nothing executes a tool: the model fills that tool's
-schema and the graph routes on which one it filled. A search that found candidates then
-gets the second call — the rank call — with no tools and `RankResult` as its only answer.
-A lookup or an answer makes no rank call. A lookup answers with every title carrying that
-name — the film itself, and anything carrying it on, so "Star Wars" reaches the sequels
-too. The interpret call's system prompt carries today's date, the server's, so "this
-year" and "last year" resolve against it rather than against the year the model believes
-it is. "New" and "recent" are not read against it: the model sets `recent`, and the
-search measures its window from the same server date. `search_catalog`'s arguments
-(`SearchArgs`) are `tmdb.discover()`'s creative parameters plus `recent`, with no
-`watch_region`/`watch_providers` field, so which services results come from is never the
-model's choice. What it can choose is whether the turn asks about subscriptions or about
-rentals (`monetization`). The search node runs
+clarifying, chat or off-topic reply. Nothing executes a tool: the model fills that
+tool's schema and the graph routes on which one it filled. A search that found
+candidates then gets the second call — the rank call — with no tools and `RankResult` as
+its only answer. A lookup or an answer makes no rank call. A lookup answers with every
+title carrying that name — the film itself, and anything carrying it on, so "Star Wars"
+reaches the sequels too. The interpret call's system prompt carries today's date, the
+server's, so "this year" and "last year" resolve against it rather than against the year
+the model believes it is. "New" and "recent" are not read against it: the model sets
+`recent`, and the search measures its window from the same server date.
+`search_catalog`'s arguments (`SearchArgs`) are `tmdb.discover()`'s creative parameters
+plus `recent`, with no `watch_region`/`watch_providers` field, so which services results
+come from is never the model's choice. What it can choose is whether the turn asks about
+subscriptions or about rentals (`monetization`). The search node runs
 `find_candidates()`, which calls `discover()` with those parameters plus the caller's
 real region, and the caller's real providers unless the message asked to rent — a rent
 turn has no provider list to filter on, and what a card claims about streaming is cut to
@@ -197,33 +197,33 @@ the caller's subscriptions either way, when availability is merged in. The rank 
 the model pick and explain the *real* candidates that came back — its output schema
 carries no title metadata, only a selected id and a blurb, so a manipulated overview can
 win a bad blurb at worst, never assert a fake title. The rank call says nothing about
-how many picks a turn shows; `finish_search()` owns the whole size band.
-A recommendation list aims for `RESULT_FLOOR`..`RESULT_CEILING` titles. Paging reads
+how many picks a turn shows; `finish_search()` owns the whole size band. A
+recommendation list aims for `RESULT_FLOOR`..`RESULT_CEILING` titles. Paging reads
 toward the ceiling until TMDB has no next page — a thin page usually means exclusion ate
 it, and the answer to that is more of what the user asked for, never a looser question.
 Depth therefore scales with what is being excluded rather than sitting at a constant,
 which is what lets a long conversation keep asking for more. Pages after the first go
 out `DISCOVER_BATCH_PAGES` at a time, so a deep read costs a few round trips rather than
-a dozen; `MAX_DISCOVER_PAGES` is a runaway ceiling on that, not a policy.
-When paging cannot fill the floor — TMDB out of rows, the page ceiling, or the paging
-budget spent — `find_candidates()` retries with soft constraints dropped in
-`RelaxedConstraint`'s order, recording what it dropped in `Candidates.relaxed` for
-the chat layer to explain. Never the user's services,
-region, or exclusions, and never cast or crew: a named person is the request itself, so
-padding two genuine matches with three unrelated films buys a count and loses the
-answer. Genres bend only while a *resolved* cast or crew name still says what the search
-is about — "a horror movie" widened to "any movie" answers a different question, and a
-name TMDB could not resolve never reached the query, so it says nothing. Every rung is
-guarded the same way on its own constraint: a keyword TMDB doesn't carry, or a genre
-outside the media type's vocabulary (`horror` is a movie genre; TV has no equivalent),
-never filtered anything, so dropping it would re-send an identical query and claim a
-drop that never happened. No rung lowers the rating sort's floor: a rating query too
-narrow to fill at its floor widens what the user asked for, never the bar.
+a dozen; `MAX_DISCOVER_PAGES` is a runaway ceiling on that, not a policy. When paging
+cannot fill the floor — TMDB out of rows, the page ceiling, or the paging budget spent —
+`find_candidates()` retries with soft constraints dropped in `RelaxedConstraint`'s
+order, recording what it dropped in `Candidates.relaxed` for the chat layer to explain.
+It widens what is usually the model's guess: the mood keywords the interpret call mostly
+infers from tone, then a `recent` search's window. Never the user's services, region, or
+exclusions, and never genres, a year, a runtime, cast or crew — they say what the
+request is about, so padding two genuine matches with three that miss buys a count
+and loses the answer. A stated search that finds fewer than the floor shows
+what it found. A keyword the user did type widens like an inferred one, since nothing
+tells the two apart. The keywords rung fires only for a keyword TMDB carries: one it
+doesn't never filtered anything, so dropping it would re-send an identical query and
+claim a drop that never happened. No rung lowers the rating sort's floor: a rating query
+too narrow to fill at its floor widens its keywords or window, or comes back short,
+never the bar.
 
-A `recent` search reads a release-date window rather than a year, and where the year
-rung sits it widens that window a step at a time — the last 3 months, then 6, then 12,
-then none — rather than dropping it in one go, so the answer stays as recent as the
-catalog allows. A named year wins over `recent`, and the `newest` sort ignores it.
+A `recent` search reads a release-date window rather than a year, and after the keywords
+rung it widens that window a step at a time — the last 3 months, then 6, then 12, then
+none — rather than dropping it in one go, so the answer stays as recent as the catalog
+allows. A named year wins over `recent`, and the `newest` sort ignores it.
 `_window_start()` holds those rules, and `SearchArgs` clears `recent` beside either, so
 the interpreting line doesn't say "new" for them. Each step is a rung, recorded in
 `relaxed` as soon as its page 1 is in, and then pages toward the ceiling the way the
@@ -248,17 +248,18 @@ the guarantee and the floor carry no blurb, being properties of this code rather
 requests made of the model, for the same reason `finish_search()` validates ids rather
 than asking for valid ones.
 
-The widening is bounded by `LADDER_BUDGET_SECONDS`, not run to exhaustion: paging
-plus rungs is many sequential rounds of `discover()` calls at its ceiling, under
-the gateway's 30s turn deadline. Paging may spend only `PAGING_BUDGET_SECONDS` of that, so
-depth cannot leave the rungs without a clock on a slow TMDB — a spent paging budget
-falls through to them, where a TMDB fault ends the ladder, a fault being the same call
-a rung is about to make. It is a deadline around the whole widening, so a call already
-in flight is cancelled rather than left to finish its own retries; page 1 sits outside
-it, being the answer rather than the widening. What accumulated is then the reply —
-which makes it a real answer rather than a truncated one.
-That deterministic part — paging, the rungs, exclusion and the taste hint — is
-`find_candidates()`, which the search node runs and which takes no model.
+The widening is bounded by `LADDER_BUDGET_SECONDS`, not run to exhaustion: paging plus
+rungs is many sequential rounds of `discover()` calls at its ceiling, under the
+gateway's 30s turn deadline. When a rung can fire, paging may spend only
+`PAGING_BUDGET_SECONDS` of that, so depth cannot leave the rungs without a clock on a
+slow TMDB; a search with no rung to fire pages under the whole budget. A spent paging
+budget falls through to the rungs, where a TMDB fault ends the ladder, a fault being the
+same call a rung is about to make. It is a deadline around the whole widening, so a call
+already in flight is cancelled rather than left to finish its own retries; page 1 sits
+outside it, being the answer rather than the widening. What accumulated is then the
+reply — which makes it a real answer rather than a truncated one. That deterministic
+part — paging, the rungs, exclusion and the taste hint — is `find_candidates()`, which
+the search node runs and which takes no model.
 
 The caller's region, services, verdicts and shown titles reach the nodes through the
 run's context (`TurnContext`), which is in no schema the model is sent — so no argument
@@ -420,10 +421,9 @@ message, which is why `SearchArgs.keywords`'s field description in
 leaving it empty on a vague-sounding request. It's the one field `_INTERPRET_SYSTEM_PROMPT`
 names as an exception to its own "leave empty when unmentioned" rule — deliberately
 keywords only, not genres: an unresolved keyword is dropped harmlessly, but `genres`
-relaxes only when a cast or crew name TMDB actually resolved survives the drop, so on a
-cold-start message naming no one — the common case — a wrong genre guess still zeroes
-out the first results entirely. The `genres` field's own description carries a stricter
-"only when unambiguous" caveat instead.
+never relaxes, so a wrong genre guess can zero out the first results entirely. The
+`genres` field's own description carries a stricter "only when unambiguous" caveat
+instead.
 
 ## Tests
 

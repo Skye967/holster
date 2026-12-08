@@ -119,6 +119,8 @@ def rank_must_not_run(reason: str) -> Ranker:
 # The date every search here is measured from, so a window's bounds are fixed.
 TODAY = date(2026, 12, 4)
 
+COZY = {"results": [{"id": 42, "name": "cozy"}]}
+
 
 @dataclass
 class _Outcome(CatalogResult):
@@ -376,17 +378,20 @@ async def _rank_first(message: str, candidates: list[Title]) -> RankResult:
     return RankResult(picks=[RankedPick(tmdb_id=candidates[0]["tmdb_id"], blurb="ok")])
 
 
-def test_search_relaxes_runtime_when_the_first_query_is_empty() -> None:
+def test_a_stated_runtime_or_year_never_widens() -> None:
+    """One title under the floor is the answer: a runtime or a year the user
+    gave is the request, so nothing is dropped to pad it."""
     fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/discover/movie", {"results": []})  # first pass: nothing
-    fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})  # runtime dropped: hit
+    fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})  # one, under the floor
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(
+            max_runtime_minutes=90, release_year_gte=1990, release_year_lte=1999
+        )
 
     result = run(
         search_turn(
-            "something short",
+            "something from the 90s under 90 minutes",
             client=fake_tmdb.client(),
             watch_region="US",
             watch_providers=[8],
@@ -396,40 +401,11 @@ def test_search_relaxes_runtime_when_the_first_query_is_empty() -> None:
     )
 
     calls = fake_tmdb.all_params_for("/discover/movie")
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert calls[0]["with_runtime.lte"] == "90"
-    assert "with_runtime.lte" not in calls[1]
-    assert result.relaxed == ["runtime"]
+    assert calls[0]["primary_release_date.gte"].startswith("1990")
+    assert result.relaxed == []
     assert [p["title"] for p in result.picks] == ["Fake Heist"]
-
-
-def test_search_skips_a_rung_with_nothing_to_drop() -> None:
-    fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/search/keyword", {"results": [{"id": 42, "name": "cozy"}]})
-    fake_tmdb.ok("/discover/movie", {"results": []})  # as asked
-    fake_tmdb.ok("/discover/movie", {"results": []})  # keywords dropped
-    fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})  # runtime dropped
-
-    async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90, keywords=["cozy"])
-
-    result = run(
-        search_turn(
-            "something cozy and short",
-            client=fake_tmdb.client(),
-            watch_region="US",
-            watch_providers=[8],
-            interpret_model=fake_interpret,
-            rank_model=_rank_first,
-        )
-    )
-
-    calls = fake_tmdb.all_params_for("/discover/movie")
-    assert len(calls) == 3  # first, -keywords, -runtime; the year rung is skipped
-    assert "with_runtime.lte" in calls[0] and "with_keywords" in calls[0]
-    assert "with_keywords" not in calls[1] and "with_runtime.lte" in calls[1]
-    assert "with_runtime.lte" not in calls[2]
-    assert result.relaxed == ["keywords", "runtime"]
 
 
 def test_search_skips_keywords_rung_when_nothing_resolved() -> None:
@@ -462,7 +438,7 @@ def test_search_skips_keywords_rung_when_nothing_resolved() -> None:
 
 def test_search_never_relaxes_services_region_or_exclusions() -> None:
     fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/search/keyword", {"results": [{"id": 42, "name": "cozy"}]})
+    fake_tmdb.ok("/search/keyword", COZY)
     # every /discover/movie falls through to the fake's default empty result
 
     async def fake_interpret(message: str) -> Intent:
@@ -485,10 +461,12 @@ def test_search_never_relaxes_services_region_or_exclusions() -> None:
     )
 
     calls = fake_tmdb.all_params_for("/discover/movie")
-    assert len(calls) == 4  # first + three rungs, then the ladder is exhausted
-    assert result.relaxed == ["keywords", "runtime", "year"]
+    assert len(calls) == 2  # first + the keywords rung, then the ladder is exhausted
+    assert result.relaxed == ["keywords"]
     assert result.picks == []
     for params in calls:
+        assert params["with_runtime.lte"] == "90"
+        assert params["primary_release_date.gte"].startswith("2015")
         assert params["watch_region"] == "GB"
         assert params["with_watch_providers"] == "8|9"
         assert params["with_watch_monetization_types"] == "flatrate"
@@ -499,13 +477,14 @@ def test_search_does_not_relax_when_the_first_query_fills_the_floor() -> None:
     """RESULT_FLOOR results, not one: the ladder now works toward a floor, so
     a page that already clears it is the "nothing to loosen" case."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok(
         "/discover/movie",
         {"results": [raw_movie(101 + i) for i in range(RESULT_FLOOR)]},
     )
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = run(
         search_turn(
@@ -520,7 +499,7 @@ def test_search_does_not_relax_when_the_first_query_fills_the_floor() -> None:
 
     calls = fake_tmdb.all_params_for("/discover/movie")
     assert len(calls) == 1
-    assert calls[0]["with_runtime.lte"] == "90"  # kept — nothing was relaxed
+    assert "with_keywords" in calls[0]  # kept — nothing was relaxed
     assert result.relaxed == []
 
 
@@ -677,20 +656,14 @@ def test_search_rent_turn_walks_the_same_ladder() -> None:
     drop in the same order and every one of them stays a rent query."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/search/keyword", {"results": [{"id": 9748, "name": "heist"}]})
-    for _ in range(4):
-        fake_tmdb.ok("/discover/movie", {"results": []})
+    # every /discover/movie falls through to the fake's default empty result
 
     async def fake_interpret(_: str) -> Intent:
-        return make_intent(
-            monetization="rent",
-            keywords=["heist"],
-            max_runtime_minutes=90,
-            release_year_gte=1990,
-        )
+        return make_intent(monetization="rent", keywords=["heist"], recent=True)
 
     result = run(
         search_turn(
-            "a heist I can rent, under 90 minutes, from the 90s",
+            "a new heist I can rent",
             client=fake_tmdb.client(),
             watch_region="US",
             watch_providers=[8],
@@ -699,8 +672,10 @@ def test_search_rent_turn_walks_the_same_ladder() -> None:
         )
     )
 
-    assert result.relaxed == ["keywords", "runtime", "year"]
-    for params in fake_tmdb.all_params_for("/discover/movie"):
+    assert result.relaxed == ["keywords", "last_3_months", "last_6_months", "last_year"]
+    calls = fake_tmdb.all_params_for("/discover/movie")
+    assert len(calls) == 5
+    for params in calls:
         assert params["with_watch_monetization_types"] == "rent|buy"
         assert "with_watch_providers" not in params
 
@@ -1192,19 +1167,20 @@ def test_search_verdict_excludes_only_its_own_media_type() -> None:
 def test_search_relaxes_for_a_page_the_user_has_entirely_judged() -> None:
     """The ladder's count is exclusion-aware, so a page whose every row
     the user has rated reads as below the floor and the rungs fire. That is
-    the useful answer — offering longer heist films beats a dead end — and it
+    the useful answer — titles that miss the mood beat a dead end — and it
     is safe because rungs accumulate: a rung that finds nothing changes
     nothing, and all_judged still takes precedence over `relaxed`, so
-    the user is never told nothing matched "even after loosening how long"
+    the user is never told nothing matched "even after loosening the mood"
     when plenty matched and they had simply seen it all.
 
     FakeTMDB's unqueued-path default ({"results": []}) means neither the
-    runtime rung nor the top-up rescues anything here, so all_judged holds."""
+    keywords rung nor the top-up rescues anything here, so all_judged holds."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", {"results": [raw_movie(101)]})
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = _search_with_verdicts(
         fake_tmdb,
@@ -1215,9 +1191,9 @@ def test_search_relaxes_for_a_page_the_user_has_entirely_judged() -> None:
 
     assert result.picks == []
     assert result.cause == "all_judged"
-    assert result.relaxed == ["runtime"]
+    assert result.relaxed == ["keywords"]
     # Page 1 is short, so there is no page 2 to read: the one-row page, then
-    # the runtime rung.
+    # the keywords rung.
     assert fake_tmdb.count("/discover/movie") == 2
 
 
@@ -2369,15 +2345,16 @@ def test_search_relaxes_a_partial_page_not_only_an_empty_one() -> None:
     """Three results is a short answer, not a satisfied one, so the rungs fire
     below RESULT_FLOOR rather than only at nil."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101, 102, 103))
     fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
-    assert result.relaxed == ["runtime"]
+    assert result.relaxed == ["keywords"]
     assert len(result.picks) >= RESULT_FLOOR
 
 
@@ -2386,11 +2363,12 @@ def test_relaxing_keeps_the_titles_that_matched_exactly_and_leads_with_them() ->
     genuinely matched are discarded the moment the query is widened past them,
     and the user loses precisely what they asked for by being given more."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101, 102, 103))
     fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
@@ -2412,11 +2390,12 @@ def test_relaxing_orders_exact_matches_first_however_rank_returned_them() -> Non
     """The rank call cannot know a candidate reached the list only because a
     constraint was dropped, so the ordering is applied here, not asked for."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101))
     fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = _search(
         fake_tmdb, interpret_model=fake_interpret, rank_model=_rank_reversed
@@ -2432,11 +2411,12 @@ def test_relaxing_keeps_exact_matches_the_cut_would_otherwise_discard() -> None:
     threw away every title the user actually asked for and then told them
     nothing matched."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101, 102, 103))
     fake_tmdb.ok("/discover/movie", _page(*range(201, 221)))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     async def rank_widened_first(message: str, candidates: list[Title]) -> RankResult:
         wide = [c for c in candidates if c["tmdb_id"] >= 201]
@@ -2460,11 +2440,12 @@ def test_newest_keeps_tmdbs_order_however_rank_returned_it() -> None:
     search the order the user asked for is TMDB's — kept within each rung, with
     the exact matches still ahead of the widened ones."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101, 102, 103))
     fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(sort_by="newest", max_runtime_minutes=90)
+        return make_intent(sort_by="newest", keywords=["cozy"])
 
     result = _search(
         fake_tmdb, interpret_model=fake_interpret, rank_model=_rank_reversed
@@ -2535,36 +2516,19 @@ def test_a_full_first_page_still_costs_one_call() -> None:
     assert len(result.picks) == RESULT_CEILING
 
 
-def test_genres_holds_when_the_named_person_did_not_resolve() -> None:
-    """A name TMDB cannot resolve never reached the query, so it says nothing
-    about what the search is about. Dropping the genre on the strength of it
-    turns "a horror movie with <typo>" into "any movie"."""
-    fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/search/person", {"results": []})
-    fake_tmdb.ok("/discover/movie", _page(101))
-    fake_tmdb.ok("/discover/movie", _page(*range(301, 321)))
-
-    async def fake_interpret(message: str) -> Intent:
-        return make_intent(genres=["horror"], cast=["Jonn Smyth"])
-
-    result = _search(fake_tmdb, interpret_model=fake_interpret)
-
-    assert result.relaxed == []
-    assert fake_tmdb.count("/discover/movie") == 1
-
-
 def test_search_stops_relaxing_once_the_floor_is_met() -> None:
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101, 102))
     fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90, release_year_gte=1990)
+        return make_intent(keywords=["cozy"], recent=True)
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
-    # The runtime rung cleared the floor, so the year rung never ran.
-    assert result.relaxed == ["runtime"]
+    # The keywords rung cleared the floor, so the window never stepped back.
+    assert result.relaxed == ["keywords"]
     assert fake_tmdb.count("/discover/movie") == 2
 
 
@@ -2572,10 +2536,11 @@ def test_an_explicit_count_lowers_the_floor_instead_of_firing_a_rung() -> None:
     """ "Just one" must not relax anything to hunt for five — the floor tracks
     the caller's own limit."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90, limit=1)
+        return make_intent(keywords=["cozy"], limit=1)
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
@@ -2640,30 +2605,39 @@ def test_what_reaches_rank_is_bounded_by_the_paging_stop() -> None:
         return RankResult(picks=[])
 
     fake_tmdb = FakeTMDB()
-    for start in (101, 201, 301):
-        fake_tmdb.ok("/discover/movie", _page(*range(start, start + 20)))
+    fake_tmdb.ok("/search/keyword", COZY)
+    # The worst case: a short, last page leaves one survivor fewer than the
+    # floor, and the keywords rung brings a full page on top.
+    fake_tmdb.ok("/discover/movie", _page(*range(101, 101 + PAGE_SIZE - 1)))
+    fake_tmdb.ok("/discover/movie", _page(*range(201, 201 + PAGE_SIZE)))
 
     async def fake_interpret(message: str) -> Intent:
-        # Two rungs available, and no page clears the floor after exclusion.
-        return make_intent(max_runtime_minutes=90, release_year_gte=1990)
+        return make_intent(keywords=["cozy"])
 
-    _search(
+    survivors = RESULT_FLOOR - 1
+    result = _search(
         fake_tmdb,
         interpret_model=fake_interpret,
         rank_model=counting_rank,
-        shown=[TitleRef(tmdb_id=i, media_type="movie") for i in range(101, 141)],
+        shown=[
+            TitleRef(tmdb_id=i, media_type="movie")
+            for i in range(101, 101 + PAGE_SIZE - 1 - survivors)
+        ],
     )
 
-    assert seen and seen[0] <= RESULT_CEILING - 1 + PAGE_SIZE
+    assert result.relaxed == ["keywords"]
+    assert seen == [survivors + PAGE_SIZE]
+    assert seen[0] <= RESULT_CEILING - 1 + PAGE_SIZE
 
 
-# --- genres: the one rung that needs a subject to survive -------------------
+# --- what the ladder never loosens -------------------------------------------
 
 
-def test_genres_bends_when_an_actor_still_says_what_the_search_is_about() -> None:
+def test_a_stated_genre_holds_beside_a_named_person() -> None:
+    """ "A horror movie with Tom Hanks" padded with his other films answers a
+    question the user didn't ask, so one horror film is the whole answer."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", _page(101))
-    fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204))
 
     async def fake_interpret(message: str) -> Intent:
         return make_intent(genres=["horror"], cast=["Tom Hanks"])
@@ -2672,51 +2646,16 @@ def test_genres_bends_when_an_actor_still_says_what_the_search_is_about() -> Non
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
     calls = fake_tmdb.all_params_for("/discover/movie")
-    assert result.relaxed == ["genres"]
+    assert result.relaxed == []
+    assert len(calls) == 1
     assert "with_genres" in calls[0]
-    assert "with_genres" not in calls[1]
-    # The person is the request, so it survives the rung that drops the genre.
-    assert calls[1]["with_cast"] == "31"
-
-
-def test_genres_holds_when_dropping_it_would_leave_no_subject() -> None:
-    """ "A horror movie" widened to "any movie" answers a different question.
-    A short, honest answer is the right one here."""
-    fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/discover/movie", _page(101))
-
-    async def fake_interpret(message: str) -> Intent:
-        return make_intent(genres=["horror"])
-
-    result = _search(fake_tmdb, interpret_model=fake_interpret)
-
-    assert result.relaxed == []
-    assert fake_tmdb.count("/discover/movie") == 1
-
-
-def test_genres_holds_when_the_genre_never_reached_the_query() -> None:
-    """The movie and TV vocabularies differ, so "horror" is dropped by
-    _genres_into on a TV search and never filters anything. Clearing it then
-    would re-send an identical query and claim the genre was widened."""
-    fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/search/person", {"results": [{"id": 66, "name": "Bryan Cranston"}]})
-    fake_tmdb.ok("/discover/tv", _page(101))
-
-    async def fake_interpret(message: str) -> Intent:
-        # A resolved subject, so genres_applied is the only thing holding the
-        # rung — "horror" is a movie genre, TV's nearest is nothing at all.
-        return SearchArgs(media_type="tv", genres=["horror"], cast=["Bryan Cranston"])
-
-    result = _search(fake_tmdb, interpret_model=fake_interpret)
-
-    assert result.relaxed == []
-    assert fake_tmdb.count("/discover/tv") == 1
-    assert "with_genres" not in fake_tmdb.all_params_for("/discover/tv")[0]
+    assert calls[0]["with_cast"] == "31"
+    assert [p["tmdb_id"] for p in result.picks] == [101]
 
 
 def test_a_thin_rating_query_keeps_its_vote_floor() -> None:
     """Nothing lowers the rating sort's floor: a query too narrow to fill at it
-    widens what the user asked for, never the bar."""
+    widens its keywords or window, or comes back short — never the bar."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", _page(101))
 
@@ -2734,15 +2673,16 @@ def test_a_thin_rating_query_keeps_its_vote_floor() -> None:
 
 def test_a_thin_rating_query_widens_the_request_at_the_same_floor() -> None:
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101))
     fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(sort_by="vote_average.desc", max_runtime_minutes=90)
+        return make_intent(sort_by="vote_average.desc", keywords=["cozy"])
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
-    assert result.relaxed == ["runtime"]
+    assert result.relaxed == ["keywords"]
     calls = fake_tmdb.all_params_for("/discover/movie")
     assert len(calls) == 2
     for params in calls:
@@ -2760,10 +2700,11 @@ def test_the_ladder_stops_widening_once_its_budget_is_spent(
     with what it has, which accumulation makes a real answer."""
     monkeypatch.setattr(catalog_tool, "LADDER_BUDGET_SECONDS", -1.0)
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
@@ -2849,6 +2790,7 @@ def test_a_spent_paging_budget_still_leaves_the_rungs_their_turn(
     thin answer where one dropped constraint would have filled it."""
     monkeypatch.setattr(catalog_tool, "PAGING_BUDGET_SECONDS", -1.0)
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.pages(
         "/discover/movie",
         _page(*range(101, 101 + PAGE_SIZE)),
@@ -2856,7 +2798,7 @@ def test_a_spent_paging_budget_still_leaves_the_rungs_their_turn(
     )
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = _search(
         fake_tmdb,
@@ -2867,7 +2809,33 @@ def test_a_spent_paging_budget_still_leaves_the_rungs_their_turn(
     )
 
     # Page 2 was never read, and the rung ran anyway.
-    assert result.relaxed == ["runtime"]
+    assert result.relaxed == ["keywords"]
+
+
+def test_with_no_rung_to_fire_paging_gets_the_whole_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Paging's share is saved for rungs, and a search with nothing it may
+    widen has none — so depth is all it has, and it keeps reading."""
+    monkeypatch.setattr(catalog_tool, "PAGING_BUDGET_SECONDS", -1.0)
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.pages(
+        "/discover/movie",
+        _page(*range(101, 101 + PAGE_SIZE)),
+        _page(*range(201, 201 + PAGE_SIZE)),
+    )
+
+    result = _search(
+        fake_tmdb,
+        interpret_model=ok_interpret,
+        shown=[
+            TitleRef(tmdb_id=i, media_type="movie") for i in range(101, 101 + PAGE_SIZE)
+        ],
+    )
+
+    assert fake_tmdb.count("/discover/movie") > 1
+    assert result.relaxed == []
+    assert result.picks and all(p["tmdb_id"] >= 201 for p in result.picks)
 
 
 def test_the_budget_cancels_a_discover_already_in_flight(
@@ -2916,14 +2884,15 @@ def test_the_budget_cancels_a_discover_already_in_flight(
 def test_a_deep_session_pages_further_rather_than_widening() -> None:
     """Shown titles and verdicts exclude on top of each other, so the pages read
     have to reach past both — otherwise a "show me 10 more" several rounds in
-    comes back thin and the ladder drops a year the user actually typed while
-    unshown rows sit one page away."""
+    comes back thin and the ladder drops the mood while unshown rows sit one
+    page away."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     for start in (101, 121, 141, 161):
         fake_tmdb.ok("/discover/movie", _page(*range(start, start + PAGE_SIZE)))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(release_year_gte=1990, release_year_lte=1999)
+        return make_intent(keywords=["cozy"])
 
     result = _search(
         fake_tmdb,
@@ -2938,7 +2907,7 @@ def test_a_deep_session_pages_further_rather_than_widening() -> None:
 
     assert result.relaxed == []
     for params in fake_tmdb.all_params_for("/discover/movie"):
-        assert params["primary_release_date.gte"].startswith("1990")
+        assert "with_keywords" in params
 
 
 # --- what was asked for keeps its place in the list -------------------------
@@ -3237,14 +3206,15 @@ def test_the_count_line_sits_below_the_taste_hint_not_above_it() -> None:
 def test_the_query_as_asked_is_read_before_anything_is_loosened() -> None:
     """The ordering that matters: a full page spent by exclusion is answered
     with page 2 of the same query, never by dropping the user's constraints.
-    Relaxing first drops the year off "a slow-burn thriller from the 90s"
-    while 96 unshown 90s thrillers sit one page away."""
+    Relaxing first drops the mood off "a cozy mystery" while 96 unshown
+    cozy mysteries sit one page away."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(*range(101, 101 + PAGE_SIZE)))
     fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90, release_year_gte=1990)
+        return make_intent(keywords=["cozy"])
 
     result = _search(
         fake_tmdb,
@@ -3261,7 +3231,7 @@ def test_the_query_as_asked_is_read_before_anything_is_loosened() -> None:
     # not a contract.
     assert {c["page"] for c in calls} == {"1", "2", "3", "4"}
     # The constraints survived intact — nothing was traded for the second page.
-    assert all("with_runtime.lte" in c for c in calls)
+    assert all("with_keywords" in c for c in calls)
 
 
 def test_paging_stops_at_the_bound_even_when_the_floor_is_never_met() -> None:
@@ -3291,9 +3261,10 @@ def test_paging_stops_at_the_bound_even_when_the_floor_is_never_met() -> None:
 def test_paging_outruns_what_the_conversation_has_already_shown() -> None:
     """Depth scales with exclusion, so a rung fires only when TMDB is genuinely
     out of unshown rows. With the first four pages entirely on screen, page 5 is
-    the answer and nothing may be widened to reach it — widening here drops a
-    runtime the user actually typed while unshown rows sit one page away."""
+    the answer and nothing may be widened to reach it — widening here drops the
+    mood while unshown rows sit one page away."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     # By page number: this asserts which page carried the answer, and a queue
     # binds a payload to whichever concurrent request the loop ran first.
     fake_tmdb.pages(
@@ -3302,7 +3273,7 @@ def test_paging_outruns_what_the_conversation_has_already_shown() -> None:
     )
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = _search(
         fake_tmdb,
@@ -3317,6 +3288,9 @@ def test_paging_outruns_what_the_conversation_has_already_shown() -> None:
 
     assert result.relaxed == []
     assert [p["tmdb_id"] for p in result.picks] == list(range(500, 510))
+    assert all(
+        "with_keywords" in c for c in fake_tmdb.all_params_for("/discover/movie")
+    )
 
 
 def test_a_short_page_anywhere_in_a_batch_ends_the_paging() -> None:
@@ -3394,23 +3368,22 @@ def test_a_rung_reads_one_page_not_the_whole_ladder_again() -> None:
     """Depth is for the query as asked; a rung is for breadth, and a widened
     query has no shortage of rows on page 1."""
     fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101))  # short: no page 2 to read
     fake_tmdb.ok("/discover/movie", _page(*range(201, 201 + PAGE_SIZE)))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(max_runtime_minutes=90)
+        return make_intent(keywords=["cozy"])
 
     result = _search(fake_tmdb, interpret_model=fake_interpret)
 
-    assert result.relaxed == ["runtime"]
+    assert result.relaxed == ["keywords"]
     assert fake_tmdb.count("/discover/movie") == 2
 
 
-def test_a_guessed_mood_is_dropped_before_a_stated_year() -> None:
-    """Mood is the only rung the model invents — the prompt has it read a mood
-    out of tone. Dropping the decade someone actually typed to rescue a tag the
-    model guessed is backwards, and it cost "a slow-burn thriller from the 90s"
-    its 90s while 96 unshown 90s thrillers sat one page away."""
+def test_a_guessed_mood_drops_and_a_stated_year_holds() -> None:
+    """A slow-burn thriller from the 90s loses its mood, the model's guess, and
+    keeps its decade and genre."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/search/keyword", {"results": [{"id": 42, "name": "slow burn"}]})
     fake_tmdb.ok("/discover/movie", _page())  # mood zeroes the query
@@ -3585,8 +3558,8 @@ def test_a_count_past_the_schema_bound_clamps_instead_of_failing() -> None:
 
 
 def test_a_year_past_the_schema_bound_clamps_instead_of_failing() -> None:
-    """ "Silent films from the 1890s" must reach the search as the bound, where
-    the year rung can widen past it and say so, rather than fail the turn."""
+    """ "Silent films from the 1890s" must reach the search as the bound rather
+    than fail the turn."""
     clamped = make_intent(release_year_gte=1890, release_year_lte=1899)
     assert (clamped.release_year_gte, clamped.release_year_lte) == (1900, 1900)
     assert make_intent(release_year_gte=2300).release_year_gte == 2100
@@ -3612,11 +3585,11 @@ def test_a_count_that_is_not_a_number_still_fails() -> None:
 
 def test_all_judged_message_replaces_the_loosening_advice() -> None:
     """all_judged wins over relaxed: if the ladder ran and the survivors were
-    all already rated, "even after loosening how long" names the wrong cause."""
+    all already rated, "even after loosening the mood" names the wrong cause."""
     assert "rated all of them" in _nothing_found_message("all_judged", [])
-    assert "rated all of them" in _nothing_found_message("all_judged", ["runtime"])
+    assert "rated all of them" in _nothing_found_message("all_judged", ["keywords"])
     assert "loosening" in _nothing_found_message("nothing_matched", [])
-    assert "how long" in _nothing_found_message("nothing_matched", ["runtime"])
+    assert "the mood" in _nothing_found_message("nothing_matched", ["keywords"])
 
 
 def test_title_not_found_message_quotes_the_name_back() -> None:
@@ -3652,19 +3625,19 @@ def test_all_shown_message_does_not_claim_the_catalog_is_exhausted() -> None:
 
 
 def test_relaxed_note_names_what_was_widened_and_how_far_it_is_exact() -> None:
-    note = _relaxed_note(["genres"], exact_matches=2, total=5)
+    note = _relaxed_note(["keywords"], exact_matches=2, total=5)
     assert "the first 2" in note
-    assert "the genre" in note
+    assert "the mood" in note
 
 
 def test_relaxed_note_reads_naturally_for_a_single_exact_match() -> None:
-    assert "the first matches" in _relaxed_note(["runtime"], exact_matches=1, total=5)
+    assert "the first matches" in _relaxed_note(["keywords"], exact_matches=1, total=5)
 
 
 def test_relaxed_note_claims_no_count_when_nothing_matched_exactly() -> None:
     """Counting survivors, not catalog rows: "only two matched" would be false
     for a page the user had simply already rated."""
-    note = _relaxed_note(["runtime"], exact_matches=0, total=5)
+    note = _relaxed_note(["keywords"], exact_matches=0, total=5)
     # "nothing left", not "nothing matched": the exact matches may simply have
     # all been shown on an earlier turn, and saying they never existed would
     # contradict the results still on screen above.
@@ -3687,7 +3660,7 @@ def test_no_note_when_nothing_was_relaxed() -> None:
 def test_no_note_when_widening_changed_nothing_on_screen() -> None:
     """A note about a wider search that contributed no pick sends the user
     looking for results that are not there."""
-    assert _relaxed_note(["runtime"], exact_matches=5, total=5) == ""
+    assert _relaxed_note(["keywords"], exact_matches=5, total=5) == ""
 
 
 def test_every_outcome_cause_has_a_duty_in_the_prompt() -> None:
@@ -3716,12 +3689,14 @@ def _windowed_tmdb(
     """A discover endpoint that answers by window and page: the key is how many
     days back the request's date bound reaches (None for no bound), the value
     that window's pages of ids. Past its last page a window answers empty, as
-    TMDB does. ``slow_after`` is a (days, page) from which that window outlasts
-    any budget. Returns the client and every discover request's params, in
-    order."""
+    TMDB does. Every keyword resolves. ``slow_after`` is a (days, page) from
+    which that window outlasts any budget. Returns the client and every discover
+    request's params, in order."""
     seen: list[dict[str, str]] = []
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/search/keyword"):
+            return httpx2.Response(200, json=COZY)
         if "/discover/" not in request.url.path:
             return httpx2.Response(200, json={"results": []})
         params = dict(request.url.params)
@@ -3879,14 +3854,14 @@ def test_a_spent_paging_budget_still_lets_the_window_step_back(
     assert all(p["page"] == "1" for p in seen)
 
 
-def test_the_other_rungs_run_inside_the_3_month_window() -> None:
+def test_the_keywords_rung_runs_inside_the_3_month_window() -> None:
     client, seen = _windowed_tmdb({91: [[101]], 182: [[201]], 365: [[301, 302, 303]]})
 
-    found = _find_recent(client, max_runtime_minutes=90)
+    found = _find_recent(client, keywords=["cozy"])
 
-    assert found.relaxed == ["runtime", "last_3_months", "last_6_months"]
+    assert found.relaxed == ["keywords", "last_3_months", "last_6_months"]
     assert seen[1].get("primary_release_date.gte") == _days_back(91)
-    assert "with_runtime.lte" not in seen[1]
+    assert "with_keywords" not in seen[1]
 
 
 def test_a_year_bound_wins_over_recent() -> None:
@@ -3894,7 +3869,8 @@ def test_a_year_bound_wins_over_recent() -> None:
 
     found = _find_recent(client, release_year_gte=2025, release_year_lte=2025)
 
-    assert found.relaxed == ["year"]
+    assert found.relaxed == []
+    assert len(seen) == 1
     assert seen[0]["primary_release_date.gte"] == "2025-01-01"
     assert "vote_count.gte" not in seen[0]
 
@@ -3926,7 +3902,7 @@ def test_window_start_rules() -> None:
         days=182
     )
     assert _window_start(
-        recent, ["runtime", "last_3_months", "last_6_months"], TODAY
+        recent, ["keywords", "last_3_months", "last_6_months"], TODAY
     ) == TODAY - timedelta(days=365)
     assert (
         _window_start(recent, ["last_3_months", "last_6_months", "last_year"], TODAY)
@@ -3980,11 +3956,11 @@ def test_relaxed_note_says_how_far_back_a_window_went(
 
 def test_a_window_beside_another_rung_joins_the_widened_sentence() -> None:
     note = _relaxed_note(
-        ["runtime", "last_3_months", "last_6_months"], exact_matches=2, total=5
+        ["keywords", "last_3_months", "last_6_months"], exact_matches=2, total=5
     )
     assert note == (
-        "Only the first 2 match exactly what you asked for — I widened past how "
-        "long and the release date."
+        "Only the first 2 match exactly what you asked for — I widened past the "
+        "mood and the release date."
     )
 
 
@@ -4000,18 +3976,7 @@ def test_nothing_found_names_the_window_once() -> None:
 # --- a page of a search ------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("dropped", "fields"),
-    [
-        ("keywords", {"keywords"}),
-        ("runtime", {"max_runtime_minutes"}),
-        ("year", {"release_year_gte", "release_year_lte"}),
-        ("genres", {"genres"}),
-    ],
-)
-def test_discover_kwargs_drops_each_relaxed_constraint(
-    dropped: RelaxedConstraint, fields: set[str]
-) -> None:
+def test_discover_kwargs_drops_relaxed_keywords() -> None:
     args = make_intent(
         keywords=["heist"],
         genres=["Crime"],
@@ -4021,12 +3986,12 @@ def test_discover_kwargs_drops_each_relaxed_constraint(
     )
 
     asked = discover_kwargs(args, [], "US", [8], TODAY)
-    widened = discover_kwargs(args, [dropped], "US", [8], TODAY)
+    widened = discover_kwargs(args, ["keywords"], "US", [8], TODAY)
 
-    assert all(asked[f] is not None for f in fields)  # type: ignore[literal-required]
-    assert all(widened[f] is None for f in fields)  # type: ignore[literal-required]
-    assert {k: v for k, v in widened.items() if k not in fields} == {
-        k: v for k, v in asked.items() if k not in fields
+    assert asked["keywords"] == ["heist"]
+    assert widened["keywords"] is None
+    assert {k: v for k, v in widened.items() if k != "keywords"} == {
+        k: v for k, v in asked.items() if k != "keywords"
     }
 
 
@@ -4160,18 +4125,18 @@ def test_results_page_keeps_a_degraded_row_degraded(
 def test_results_page_replays_the_widened_query_the_turn_ran() -> None:
     """The page is the turn's last rung, vote floor and window included."""
     client, seen = _windowed_tmdb({91: [[101]], 182: [[201]], 365: [[301, 302, 303]]})
-    found = _find_recent(client, max_runtime_minutes=90)
+    found = _find_recent(client, keywords=["cozy"])
     last_rung = seen[-1]
 
     _page_of(
         client,
-        make_intent(recent=True, max_runtime_minutes=90),
+        make_intent(recent=True, keywords=["cozy"]),
         relaxed=found.relaxed,
         page=3,
     )
 
     page = seen[-1]
-    assert found.relaxed == ["runtime", "last_3_months", "last_6_months"]
+    assert found.relaxed == ["keywords", "last_3_months", "last_6_months"]
     assert page.pop("page") == "3"
     last_rung.pop("page")
     page["watch_region"] = last_rung["watch_region"]
@@ -4212,6 +4177,7 @@ def test_a_turns_intent_is_a_valid_page_request() -> None:
         _page_request(intent={**_wire_intent(), "min_vote_count": 0}),
         _page_request(intent={**_wire_intent(), "reply": "x" * 101}),
         _page_request(relaxed=["rating"]),
+        _page_request(relaxed=["runtime"]),
         _page_request(relaxed=["keywords"] * 11),
     ],
 )

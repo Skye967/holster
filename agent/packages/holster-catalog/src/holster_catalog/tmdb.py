@@ -84,9 +84,9 @@ REQUEST_TIMEOUT = 10.0
 # The most entries one of TMDBClient's caches holds. Their keys can come from a
 # browser (a results page's names, every title a page enriches), so without a
 # bound one caller paging through searches grows them for the process's life.
-# Least recently used goes first, not oldest: is_keyword_resolved and
-# is_person_resolved read the name caches mid-turn, so a name a request is
-# using must outlast CACHE_MAX_ENTRIES newer ones. For _title_details it only
+# Least recently used goes first, not oldest: is_keyword_resolved reads the
+# keyword cache mid-turn, so a keyword a request is using must outlast
+# CACHE_MAX_ENTRIES newer ones. For the person cache and _title_details it only
 # spares re-fetches. A flood of new keys still evicts popular entries, which
 # costs re-fetches.
 CACHE_MAX_ENTRIES = 10_000
@@ -431,11 +431,10 @@ def _genre_id(media_type: MediaType, name: str) -> int | None:
 
 
 def is_genre_resolved(media_type: MediaType, name: str) -> bool:
-    """True if `name` is a real genre for `media_type`. Callers use it to tell
-    a genre that filtered the query from one _genres_into dropped, the same
-    question TMDBClient.is_keyword_resolved answers for keywords — a module
-    function rather than a method because the genre tables are frozen
-    constants, where the keyword and person caches belong to a TMDBClient."""
+    """True if `name` is a real genre for `media_type`, which is what decides
+    whether _genres_into keeps it. A module function rather than a method
+    because the genre tables are frozen constants, where the keyword and
+    person caches belong to a TMDBClient."""
     return _genre_id(media_type, name) is not None
 
 
@@ -587,12 +586,6 @@ class TMDBClient:
         a name evicted since this request last used it, which takes
         CACHE_MAX_ENTRIES keywords used since."""
         return self._keyword_ids.get(name.strip().lower()) is not None
-
-    def is_person_resolved(self, name: str) -> bool:
-        """True if `name` resolved to a real TMDB person. Same cache-only
-        contract as is_keyword_resolved above — call it only for a name the
-        current request has already passed through discover_page()."""
-        return self._person_ids.get(name.strip().lower()) is not None
 
     async def _resolve_into(
         self,

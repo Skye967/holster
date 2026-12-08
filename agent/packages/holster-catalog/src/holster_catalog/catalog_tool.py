@@ -97,7 +97,6 @@ from holster_catalog.tmdb import (
     WatchAvailability,
     gather_all,
     genre_names,
-    is_genre_resolved,
 )
 
 logger = logging.getLogger("holster.catalog_tool")
@@ -313,9 +312,8 @@ class SearchArgs(BaseModel):
             return kept[:MAX_NAMES]
         return value
 
-    # Clamped, not dropped like a sub-minute runtime: the year still reaches
-    # TMDB, so find_candidates' year rung decides whether to widen past it and
-    # records it in `relaxed`. None would search every year with no note.
+    # Clamped, not dropped like a sub-minute runtime: the year is what the user
+    # asked for, and None would search every year.
     @field_validator("release_year_gte", "release_year_lte", mode="before")
     @classmethod
     def _clamp_year(cls, value: Any) -> Any:
@@ -381,28 +379,27 @@ class CatalogToolError(Exception):
 
 
 # The soft constraints find_candidates() can drop, in the order it drops them, when a
-# query comes back under the result floor (see RESULT_FLOOR).
-# Never in this list: watch_region and watch_providers, which are the caller's
-# own country and ticked services rather than anything the turn asked for; and
-# monetization, media_type and every exclusion, which are what it did ask for
-# — a way of watching, a kind of title, and what the user ruled out. Neither
-# group is a measure of how hard the query tries to fill itself. Nor are cast
-# and crew: a named person is the request itself, not a filter on it, so
-# padding two genuine matches with three unrelated films buys a count and
-# loses the answer.
+# query comes back under the result floor (see RESULT_FLOOR). They are the
+# guesses: keywords, which the interpret call mostly infers
+# from tone, and a recent search's release-date window, whose bounds are this
+# code's rather than the user's. A keyword the user did type widens too: nothing
+# tells it from an inferred one. Genres, a year, a runtime, cast and crew never
+# widen: they say what the request is about, so padding two genuine matches
+# with three that miss buys a count and loses the answer. A search they leave
+# short shows what it found.
+# Also never in this list: watch_region and watch_providers, which are the
+# caller's own country and ticked services rather than anything the turn asked
+# for; and monetization, media_type and every exclusion, which are what it did
+# ask for — a way of watching, a kind of title, and what the user ruled out.
 #
 # The three window values are the steps of a recent search's release-date
 # window, each naming the window that step dropped; _WINDOW_STEPS lists them in
-# order. They sit where "year" does, and a search records one or the other,
-# never both: SearchArgs clears recent when a year bound is set.
+# order.
 RelaxedConstraint = Literal[
     "keywords",
-    "runtime",
-    "year",
     "last_3_months",
     "last_6_months",
     "last_year",
-    "genres",
 ]
 
 # A recommendation list aims for RESULT_FLOOR..RESULT_CEILING titles. The
@@ -425,19 +422,18 @@ RESULT_CEILING = 10
 # defaultGuestTurnCap turns of at most RESULT_CEILING cards). An account's set
 # has no cap at all, so this is a ceiling on each paging read — the query as
 # asked and each window step — rather than a claim about the set. What keeps a
-# pathological query from spending the whole ladder budget here is
-# PAGING_BUDGET_SECONDS, not this number.
+# pathological query from spending the whole ladder budget here, when a rung
+# could still fire, is PAGING_BUDGET_SECONDS, not this number.
 MAX_DISCOVER_PAGES = 25
 
 # Pages after the first are fetched this many at a time, so a deep "show me
 # more" costs a few round trips rather than a dozen sequential ones. It buys
 # that with requests and with burst concurrency: up to this many minus one are
 # paid for past the page that met the stop condition, and simultaneous requests
-# per turn make a 429 likelier, whose backoff comes out of
-# PAGING_BUDGET_SECONDS. What it mostly does not cost is prompt — the stop
-# conditions are re-checked as each page is absorbed, so it hands the rank call a
-# bigger candidate list only when a full page arrives behind a short one in the
-# same batch.
+# per turn make a 429 likelier, whose backoff comes out of the paging budget.
+# What it mostly does not cost is prompt — the stop conditions are re-checked as
+# each page is absorbed, so it hands the rank call a bigger candidate list only
+# when a full page arrives behind a short one in the same batch.
 #
 # At least 1. A zero-width batch awaits nothing, so the loop would spin without
 # ever yielding to its own deadline.
@@ -551,13 +547,11 @@ def discover_kwargs(
         "crew": args.crew or None,
         "keywords": None if "keywords" in relaxed else args.keywords or None,
         "without_keywords": args.without_keywords or None,
-        "genres": None if "genres" in relaxed else args.genres or None,
+        "genres": args.genres or None,
         "without_genres": args.without_genres or None,
-        "max_runtime_minutes": (
-            None if "runtime" in relaxed else args.max_runtime_minutes
-        ),
-        "release_year_gte": None if "year" in relaxed else args.release_year_gte,
-        "release_year_lte": None if "year" in relaxed else args.release_year_lte,
+        "max_runtime_minutes": args.max_runtime_minutes,
+        "release_year_gte": args.release_year_gte,
+        "release_year_lte": args.release_year_lte,
         "released_since": _window_start(args, relaxed, today),
         "sort_by": args.sort_by,
     }
@@ -630,10 +624,7 @@ Composer = Callable[[str, OutcomeCause, str], Awaitable[ComposedReply]]
 # raising, the same trade gateway/chat.go's friendlyError() makes against
 # agent/chat.py's _error_reason().
 _RELAXED_LABELS = {
-    "runtime": "how long",
-    "year": "the year",
     "keywords": "the mood",
-    "genres": "the genre",
     "last_3_months": "the release date",
     "last_6_months": "the release date",
     "last_year": "the release date",
@@ -690,8 +681,8 @@ def _nothing_found_message(
     the turn differently.
 
     On nothing_matched the copy names no constraint, deliberately: the ladder
-    may already have dropped runtime or year to get this page, so "drop the
-    runtime" can be advice to redo what was already done; and this text becomes
+    may already have dropped the mood to get this page, so "drop the mood"
+    can be advice to redo what was already done; and this text becomes
     assistant history feeding the next turn's interpret call, the same hazard
     _capability_message documents below."""
     if cause == "all_judged":
@@ -1389,9 +1380,11 @@ MAX_TASTE_TITLES = 8
 # on that.
 LADDER_BUDGET_SECONDS = 12.0
 
-# How much of that budget paging may spend before the rungs get their turn.
-# Paging is many batched round trips where each rung is a single discover(),
-# which is what lets depth crowd width out of a shared clock.
+# How much of that budget paging may spend before the rungs get their turn,
+# when a rung can fire at all; a search with none pages under the whole ladder
+# budget, since depth is then all the widening it has. Paging is many batched
+# round trips where each rung is a single discover(), which is what lets depth
+# crowd width out of a shared clock.
 #
 # Half. It only binds on a slow TMDB — paging normally stops early, and
 # a search usually meets the floor on the first rung that fires — so when it
@@ -1572,12 +1565,10 @@ async def find_candidates(
     time — in ``RelaxedConstraint``'s order — and the query retried until the
     floor is met or the ladder is exhausted, bounded by
     ``LADDER_BUDGET_SECONDS`` — of which paging may spend only
-    ``PAGING_BUDGET_SECONDS``, so depth cannot leave the rungs no clock.
-    ``Candidates.relaxed`` records what was dropped. The user's services,
-    region and exclusions are never in the ladder, and neither are cast and
-    crew: a named person is the request
-    itself, so padding two genuine matches with three unrelated films buys a
-    count and loses the answer.
+    ``PAGING_BUDGET_SECONDS`` when a rung can fire, so depth cannot leave the
+    rungs no clock. ``Candidates.relaxed`` records what was dropped. The
+    user's services, region and exclusions are never in the ladder, nor are
+    genres, a year, a runtime, cast or crew.
 
     Rungs accumulate — a wider query's rows are appended to the narrower
     query's, never substituted for them — so the titles that matched exactly
@@ -1591,7 +1582,7 @@ async def find_candidates(
     (agent/README.md walks the whole ladder.)
 
     A ``recent`` search reads a release-date window measured back from
-    ``today`` (_window_start), and where the year rung sits it widens that
+    ``today`` (_window_start), and after the keywords rung it widens that
     window a step at a time: 3 months, then 6, then 12, then none. Each step is
     a rung, recorded in ``relaxed`` as soon as its page 1 is absorbed, and then
     pages toward ``limit`` the way the query as asked does, under the same
@@ -1657,11 +1648,10 @@ async def find_candidates(
 
     # The loop's own clock, because asyncio.timeout_at below reads that one.
     # Both deadlines are absolute from this one read and page 1 is awaited after
-    # it, so page 1's latency comes out of paging's share first and reaches the
-    # rungs' only once it passes PAGING_BUDGET_SECONDS.
+    # it, so page 1's latency counts against them: when a rung can fire, against
+    # paging's share first, reaching the rungs' only past PAGING_BUDGET_SECONDS.
     now = asyncio.get_running_loop().time()
     ladder_deadline = now + LADDER_BUDGET_SECONDS
-    paging_deadline = now + PAGING_BUDGET_SECONDS
 
     def thin() -> bool:
         """Below the floor. Every rung tests this, so the comparison lives in
@@ -1757,6 +1747,12 @@ async def find_candidates(
     rows = await discover(relaxed)
     absorb(rows, 0)
 
+    # After page 1: is_keyword_resolved reads the cache that call filled.
+    keywords_applied = any(client.is_keyword_resolved(k) for k in args.keywords)
+    # Lists every rung's guard, so a new rung joins it.
+    can_widen = keywords_applied or _window_start(args, relaxed, today) is not None
+    paging_deadline = now + PAGING_BUDGET_SECONDS if can_widen else ladder_deadline
+
     # Everything that widens the answer, under one deadline: an in-flight
     # discover() is cancelled rather than left to finish its own retries.
     # timeout_at, not timeout, because page 1 above spent part of the same
@@ -1772,35 +1768,23 @@ async def find_candidates(
             if len(rows) == PAGE_SIZE:
                 await page_rung(0)
 
-            # Adding a rung, in order: add its value to RelaxedConstraint and
-            # what dropping it means to discover_kwargs. Guard on the `args`
-            # field *and* on the constraint having actually reached TMDB —
-            # dropping one that never applied re-sends an identical query and
-            # claims a drop that never happened. Put that cheap guard before
-            # thin(), which walks the candidate list. Query with
-            # `[*relaxed, value]`, absorb() the rows, never assign them, and
-            # only then append the value: a timeout during the call must not
+            # Adding a rung, in order: add its value to RelaxedConstraint, what
+            # dropping it means to discover_kwargs, and its guard to can_widen
+            # above. Guard on the `args` field *and* on the constraint having
+            # actually reached TMDB — dropping one that never applied re-sends
+            # an identical query and claims a drop that never happened. Put that
+            # cheap guard before thin(), which walks the candidate list. Query
+            # with `[*relaxed, value]`, absorb() the rows, never assign them,
+            # and only then append the value: a timeout during the call must not
             # record a widening whose rows never arrived. Number the rung
             # `len(relaxed) + 1`, not a literal, so reordering can't duplicate
             # one; rung 0 is the query as asked.
-            keywords_applied = any(client.is_keyword_resolved(k) for k in args.keywords)
             if keywords_applied and thin():
                 absorb(await discover([*relaxed, "keywords"]), len(relaxed) + 1)
                 relaxed.append("keywords")
 
-            if args.max_runtime_minutes is not None and thin():
-                absorb(await discover([*relaxed, "runtime"]), len(relaxed) + 1)
-                relaxed.append("runtime")
-
-            year_is_set = (
-                args.release_year_gte is not None or args.release_year_lte is not None
-            )
-            if year_is_set and thin():
-                absorb(await discover([*relaxed, "year"]), len(relaxed) + 1)
-                relaxed.append("year")
-
             # A recent search's window widens a step at a time rather than
-            # being dropped like a year, so the answer stays as recent as the
+            # being dropped in one go, so the answer stays as recent as the
             # catalog allows. Each step pages like the query as asked. It is
             # recorded before it pages, so a TMDB failure during its pages,
             # which ends the ladder, still leaves the step in `relaxed` and
@@ -1815,33 +1799,6 @@ async def find_candidates(
                 if len(step_rows) == PAGE_SIZE:
                     await page_rung(rung)
 
-            # Genre bends only while an actor or director still says what this search
-            # is about. "A horror movie" widened to "any movie" answers a different
-            # question; "a horror movie with Hanks" widened to "Hanks films" is the
-            # same question asked less narrowly. Keywords above need no such guard
-            # because the interpret prompt *infers* them from tone, so dropping one
-            # discards a guess; the prompt only asks the model to set genres when
-            # the message names one explicitly (SearchArgs.genres), so relaxing
-            # one discards a stated fact, not a guess.
-            #
-            # Resolved, not merely named: _resolve_name drops a person TMDB can't find,
-            # so a typo'd name would widen "a horror movie with <typo>" to "any movie"
-            # — what this guard exists to prevent. Same check the keywords rung makes.
-            subject_remains = any(
-                client.is_person_resolved(n) for n in [*args.cast, *args.crew]
-            )
-            # And the genre has to have reached TMDB at all, for the same reason the
-            # keywords rung checks: the movie and TV vocabularies differ, so a TV
-            # search for "horror" (a movie-only genre) has the constraint dropped by
-            # _genres_into before the request goes out. Clearing it then re-sends an
-            # identical query and tells the user their genre was widened when it was
-            # never applied.
-            genres_applied = any(
-                is_genre_resolved(args.media_type, g) for g in args.genres
-            )
-            if genres_applied and subject_remains and thin():
-                absorb(await discover([*relaxed, "genres"]), len(relaxed) + 1)
-                relaxed.append("genres")
     except TimeoutError:
         logger.warning(
             "catalog ladder budget spent, answering with %d candidates",
