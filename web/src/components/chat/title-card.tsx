@@ -298,7 +298,17 @@ export function TitleCard({
             {cast.join(", ")}
           </p>
         )}
-        {pick.blurb && <p className="text-sm">{pick.blurb}</p>}
+        {/* With no blurb, TMDB's overview stands in, muted and clamped so a
+            plot summary doesn't read as the agent's own pitch. */}
+        {pick.blurb ? (
+          <p className="text-sm">{pick.blurb}</p>
+        ) : (
+          pick.overview && (
+            <p className="line-clamp-3 text-sm text-muted-foreground">
+              {pick.overview}
+            </p>
+          )
+        )}
         <Availability
           availableOn={pick.available_on}
           rentOn={pick.rent_on}
