@@ -230,6 +230,9 @@ class SearchArgs(BaseModel):
             "lack the votes a rating needs."
         ),
     )
+    # The 'Suggested' prefixes this description quotes are written by
+    # gateway/chat.go's summarizePicks; a change to one belongs wherever it is
+    # quoted.
     monetization: Monetization = Field(
         default="subscription",
         description=(
@@ -240,8 +243,10 @@ class SearchArgs(BaseModel):
             "already include — for everything else. Wanting something "
             "specific, or wanting it tonight, is not willingness to pay: "
             "leave it at the default unless renting or buying is actually "
-            "named, or the previous request named it and this message asks "
-            "for more of the same."
+            "named, or this message asks for more of the same and either "
+            "the previous request named it or the latest line beginning "
+            "'Suggested' begins 'Suggested to rent or buy:' and nothing since "
+            "has asked otherwise."
         ),
     )
     # Gemini never sees these bounds: langchain-google-genai drops each tool
@@ -2047,7 +2052,7 @@ _TONE = (
 # _history_messages feeds back to the next turn's interpret call, where a film this
 # turn invented reads as a title request and a number reads as a limit. A
 # search turn's opener is never stored, and a blurb reaches history only as
-# summarizePicks' "Suggested: ...".
+# its title on summarizePicks' "Suggested" line.
 #
 # "introduce" rather than "name": the title_not_found sentence has to quote
 # back the name the user typed.
@@ -2057,8 +2062,9 @@ _ANSWER_RULES = (
     "say what to try next. "
 )
 
-# The 'Suggested:' and 'Looked up:' this prompt quotes are the prefixes
-# gateway/chat.go's summarizePicks writes; a change to either belongs in both.
+# The 'Suggested:', 'Suggested to rent or buy:' and 'Looked up:' this prompt
+# quotes are the prefixes gateway/chat.go's summarizePicks writes; a change to
+# one belongs wherever it is quoted.
 #
 # A template for the {today} and {services} slots alone, filled per call by
 # _interpret_system_message; any other brace in this prose is read as a slot.
@@ -2128,8 +2134,9 @@ _INTERPRET_SYSTEM_PROMPT = PromptTemplate.from_template(
         "Always write reply when you search or look a title up, per its own "
         "field description. Whatever its kind, answer's text is the whole of "
         "what the user reads, so it owes what any whole answer owes. A title "
-        "already in the conversation — the user's own, or one on a 'Suggested:' "
-        "or 'Looked up:' line — is not introduced, and naming a person is fine: "
+        "already in the conversation — the user's own, or one on a 'Suggested:', "
+        "'Suggested to rent or buy:' or 'Looked up:' line — is not introduced, "
+        "and naming a person is fine: "
         + _ANSWER_RULES
         + f"The '{PROVIDERS_HEADER}' list at the end of these instructions is the "
         "services this user subscribes to — context for answering a question "
