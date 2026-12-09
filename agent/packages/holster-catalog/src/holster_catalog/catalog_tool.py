@@ -220,6 +220,16 @@ class SearchArgs(BaseModel):
             "including 'popular', 'famous' and 'what's good'."
         ),
     )
+    popular: bool = Field(
+        default=False,
+        description=(
+            "True only when the user asks for the most popular, most watched, "
+            "famous or biggest titles: the results then show most watched "
+            "first. False when the message names no order, and for 'the best "
+            "new …', which sorts by 'vote_count.desc' only because new titles "
+            "lack the votes a rating needs."
+        ),
+    )
     monetization: Monetization = Field(
         default="subscription",
         description=(
@@ -330,6 +340,15 @@ class SearchArgs(BaseModel):
     def _recent_only_without_dates(self) -> SearchArgs:
         if self.recent and _dates_named(self):
             self.recent = False
+        return self
+
+    # The default sort is both "the most popular" and "no order named";
+    # popular says which. Beside any other sort the order is already the
+    # sort's own, so it is cleared rather than rejected, like recent.
+    @model_validator(mode="after")
+    def _popular_only_on_vote_count(self) -> SearchArgs:
+        if self.popular and self.sort_by != "vote_count.desc":
+            self.popular = False
         return self
 
 
@@ -1503,9 +1522,11 @@ class Candidates:
     floor: int
     # Liked titles of this search's media type, as the rank call's hint lines.
     taste: list[str]
-    # Ordered newest first, so within each rung `candidates` order is the
-    # order asked for.
-    newest_first: bool
+    # The sort `candidates` arrived in when the user asked for that order —
+    # the newest, the best or the most popular — so within each rung their
+    # order is the one the cards keep. None when no order was named: the cards
+    # then show the rank call's best fit first.
+    asked_order: DiscoverSort | None
     all_judged: bool
     all_shown: bool
 
@@ -1575,8 +1596,9 @@ async def find_candidates(
     survive being widened past. Surviving is not being picked, though: the
     rank call's candidate list carries no rung marker, so it can name only
     widened titles. finish_search() therefore reserves every exact match a
-    place itself, stable-sorts by rung — on a newest search, by rung and then
-    candidate position — and only then cuts to ``limit``.
+    place itself, stable-sorts by rung — on a search in an order the user
+    asked for, by rung and then candidate position — and only then cuts to
+    ``limit``.
     Accumulation also makes the long tail rare — the floor is usually met by
     the first rung that fires, because one widened page is twenty rows.
     (agent/README.md walks the whole ladder.)
@@ -1847,7 +1869,9 @@ async def find_candidates(
         limit=limit,
         floor=floor,
         taste=taste,
-        newest_first=args.sort_by == "newest",
+        asked_order=(
+            args.sort_by if args.sort_by != "vote_count.desc" or args.popular else None
+        ),
         all_judged=all_judged,
         all_shown=all_shown,
     )
@@ -1911,8 +1935,8 @@ async def finish_search(
     # than asking for valid ones. Topped-up picks carry no blurb (the shape
     # lookup_title() returns and title-card.tsx renders) and come in candidate
     # order, so the closest unused match is reached for first. They trail the
-    # blurbed picks of their rung, except on a newest search, where the order
-    # below places them by date among them.
+    # blurbed picks of their rung, except on a search in an asked order, where
+    # the order below places them among them by TMDB position.
     #
     # An exact candidate is admitted whether or not the floor is already met,
     # which is what holds the "what was asked for leads" promise: the rank call
@@ -1938,19 +1962,19 @@ async def finish_search(
     # ordering inside each rung and puts the titles that actually matched the
     # request at the head of the carousel, with the widening behind them.
     #
-    # Except on a newest search, where the user asked for an order the rank
-    # call cannot see: TMDB's, which `candidates` keeps. One key, so the rung
-    # grouping holds and each rung reads newest first; a date sort after the
-    # rung sort would undo the grouping.
-    if found.newest_first:
+    # Except on a search in an order the user asked for, which the rank call
+    # cannot see: TMDB's, which `candidates` keeps. One key, so the rung
+    # grouping holds and each rung reads in that order; a second sort after
+    # the rung sort would undo the grouping.
+    if found.asked_order is not None:
         position = {c["tmdb_id"]: i for i, c in enumerate(candidates)}
         ranked_picks.sort(key=lambda p: (rung(p), position[p.tmdb_id]))
     else:
         ranked_picks.sort(key=rung)
     # Cut last, so it falls on the least exact picks: cutting before the sort
     # would cut in the model's fit order and can discard every exact match a
-    # widened query found. On a newest search it falls on the oldest picks of
-    # the least exact rung.
+    # widened query found. On a search in an asked order it falls on the last
+    # picks in that order of the least exact rung.
     del ranked_picks[limit:]
     exact_matches = sum(1 for p in ranked_picks if rung(p) == 0)
     # Built from the filtered list, which is what _valid_picks validated
@@ -2254,21 +2278,29 @@ def _format_candidates(candidates: list[Title]) -> str:
     return json.dumps(rows)
 
 
+# How _rank_content describes a candidate list in the order the user asked for.
+_ORDER_HINT: dict[DiscoverSort, str] = {
+    "newest": "newest first and the user asked for the newest",
+    "vote_average.desc": "highest rated first and the user asked for the best",
+    "vote_count.desc": "most watched first and the user asked for the most popular",
+}
+
+
 def _rank_content(message: str, found: Candidates) -> str:
     """The rank call's human message: the request, the taste hint before it,
     the target count after it, then the candidate list last.
 
-    On a newest search the rank call still chooses which candidates fit, and
-    told nothing it would choose the best fits, which can pass over the newest
-    titles entirely; finish_search() can only reorder what it chose. Folded in
-    per call, like the count."""
+    On a search in an order the user asked for the rank call still chooses
+    which candidates fit, and told nothing it would choose the best fits, which
+    can pass over the titles that lead that order entirely; finish_search() can
+    only reorder what it chose. Folded in per call, like the count."""
     request = _with_target_count(
         _with_taste(message, found.taste), limit=found.limit, floor=found.floor
     )
-    if found.newest_first:
+    if found.asked_order is not None:
         request += (
-            "\n\nThese are listed newest first and the user asked for the "
-            "newest: prefer the earliest that fit."
+            f"\n\nThese are listed {_ORDER_HINT[found.asked_order]}: prefer "
+            "the earliest that fit."
         )
     return f"{request}\n\nCandidates:\n{_format_candidates(found.candidates)}"
 

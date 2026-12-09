@@ -5,6 +5,23 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.7.0 - 2026-12-08
+
+### Added
+
+- `SearchArgs.popular`: true when the user asks for the most popular titles. Cleared
+  beside any `sort_by` but `"vote_count.desc"`.
+
+### Changed
+
+- A search on the rating sort shows its picks highest rated first, and one with
+  `popular` most voted first, as a `newest` search already showed its picks newest
+  first. Exact matches still lead a widened search, and each step of a widened search
+  reads in the order asked for. A search that names no order, and "the best new …",
+  still show their picks best fit first.
+- `Candidates` (the type of `TurnState.found`): `newest_first` is now `asked_order`,
+  the sort when the user asked for its order, otherwise `None`.
+
 ## 0.6.0 - 2026-12-08
 
 ### Changed

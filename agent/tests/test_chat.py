@@ -96,8 +96,9 @@ def test_no_providers_short_circuits_with_a_message() -> None:
 
 
 def test_intent_event_carries_every_search_field() -> None:
-    """gateway/chat.go's agentIntent decodes all but sort_by and limit by name,
-    and a field the event drops vanishes silently from the interpreting line."""
+    """gateway/chat.go's agentIntent decodes all but sort_by, popular and limit
+    by name, and a field the event drops vanishes silently from the interpreting
+    line."""
     fields = {
         "media_type": "tv",
         "keywords": ["heist"],
@@ -112,6 +113,8 @@ def test_intent_event_carries_every_search_field() -> None:
         # False: SearchArgs clears recent beside a year bound.
         "recent": False,
         "sort_by": "vote_average.desc",
+        # False: SearchArgs clears popular beside any sort but vote_count.desc.
+        "popular": False,
         "monetization": "rent",
         "limit": 5,
     }
@@ -482,6 +485,7 @@ _INTENT = {
     "crew": [],
     "recent": False,
     "sort_by": "vote_count.desc",
+    "popular": False,
     "monetization": "subscription",
     "limit": 10,
 }

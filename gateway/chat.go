@@ -1660,11 +1660,11 @@ type agentChatRequest struct {
 // SearchArgs.model_dump(exclude_none=True) without reply; a lookup sends
 // {"title": ...} alone. Pointers on the fields Pydantic can leave unset.
 //
-// Deliberately omits sort_by and limit: interpretingLine() is a comprehension
-// check on *what* the user asked for, not *how* the search runs — the user
-// already knows how many results they asked for and doesn't need it read
-// back. Title is the one field here that changes which line gets built at
-// all rather than adding a clause to it — a named-title turn skips
+// Deliberately omits sort_by, popular and limit: interpretingLine() is a
+// comprehension check on *what* the user asked for, not *how* the search
+// runs — the user already knows how many results they asked for and doesn't
+// need it read back. Title is the one field here that changes which line gets
+// built at all rather than adding a clause to it — a named-title turn skips
 // discover() entirely on the agent side. Every other SearchArgs field is
 // here, except reply, which is not a search parameter and arrives as its own
 // event. An omitted field silently vanishes on decode (json.Unmarshal drops

@@ -151,7 +151,7 @@
     "id": "best-new-is-vote-count",
     "message": "the best new movies",
     "tool": "search_catalog",
-    "args": {"media_type": "movie", "sort_by": "vote_count.desc", "recent": true}
+    "args": {"media_type": "movie", "sort_by": "vote_count.desc", "recent": true, "popular": false}
   },
   {
     "id": "new-is-recent",
@@ -234,5 +234,27 @@
     "message": "a comedy movie, nothing animated",
     "tool": "search_catalog",
     "args": {"media_type": "movie", "genres": ["comedy"], "without_genres": ["animation"]}
+  },
+  {
+    "id": "most-popular-sets-popular",
+    "message": "the most popular comedy movies from the 2010s",
+    "tool": "search_catalog",
+    "args": {"media_type": "movie", "sort_by": "vote_count.desc", "popular": true}
+  },
+  {
+    "id": "no-order-is-not-popular",
+    "message": "a cozy comedy for tonight",
+    "tool": "search_catalog",
+    "args": {"popular": false}
+  },
+  {
+    "id": "more-carries-popular-forward",
+    "message": "show me more",
+    "history": [
+      {"role": "user", "text": "the most popular comedy movies"},
+      {"role": "assistant", "text": "Suggested: The Hangover, Superbad, Step Brothers"}
+    ],
+    "tool": "search_catalog",
+    "args": {"media_type": "movie", "sort_by": "vote_count.desc", "popular": true}
   }
 ]

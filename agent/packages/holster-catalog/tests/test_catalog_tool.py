@@ -2435,17 +2435,83 @@ def test_relaxing_keeps_exact_matches_the_cut_would_otherwise_discard() -> None:
     assert result.exact_matches == 3
 
 
-def test_newest_keeps_tmdbs_order_however_rank_returned_it() -> None:
-    """The rank call orders by fit and cannot see release dates, so on a newest
-    search the order the user asked for is TMDB's — kept within each rung, with
-    the exact matches still ahead of the widened ones."""
+async def _rank_last_three(message: str, candidates: list[Title]) -> RankResult:
+    return RankResult(
+        picks=[
+            RankedPick(tmdb_id=c["tmdb_id"], blurb="ok")
+            for c in reversed(candidates[-3:])
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("intent", "rank_model", "expected"),
+    [
+        pytest.param(
+            {"sort_by": "vote_average.desc"},
+            _rank_reversed,
+            [101, 102, 103, 104, 105],
+            id="best",
+        ),
+        pytest.param(
+            {"popular": True}, _rank_reversed, [101, 102, 103, 104, 105], id="popular"
+        ),
+        pytest.param({}, _rank_reversed, [105, 104, 103, 102, 101], id="no-order"),
+        # "The best new …": the vote sort stands in for the rating sort, so
+        # no order was asked for.
+        pytest.param(
+            {"recent": True},
+            _rank_reversed,
+            [105, 104, 103, 102, 101],
+            id="best-new",
+        ),
+        # The top-ups that reach the floor take their TMDB place among the
+        # rank call's picks rather than trailing them.
+        pytest.param(
+            {"sort_by": "vote_average.desc"},
+            _rank_last_three,
+            [101, 102, 103, 104, 105],
+            id="best-topped-up",
+        ),
+    ],
+)
+def test_cards_follow_the_order_asked_for(
+    intent: dict[str, Any],
+    rank_model: Ranker,
+    expected: list[int],
+) -> None:
+    """The rank call orders by fit and sees no rating, vote count or release
+    date, only the year, so an order the user asked for is TMDB's; with none
+    asked for, it is fit."""
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/discover/movie", _page(101, 102, 103, 104, 105))
+
+    async def fake_interpret(message: str) -> Intent:
+        return make_intent(**intent)
+
+    result = _search(fake_tmdb, interpret_model=fake_interpret, rank_model=rank_model)
+
+    assert [p["tmdb_id"] for p in result.picks] == expected
+
+
+@pytest.mark.parametrize(
+    "intent",
+    [
+        pytest.param({"sort_by": "newest"}, id="newest"),
+        pytest.param({"sort_by": "vote_average.desc"}, id="best"),
+        pytest.param({"popular": True}, id="popular"),
+    ],
+)
+def test_an_asked_order_holds_within_each_rung(intent: dict[str, Any]) -> None:
+    """TMDB's order is kept within each rung, with the exact matches still
+    ahead of the widened ones."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/search/keyword", COZY)
     fake_tmdb.ok("/discover/movie", _page(101, 102, 103))
     fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
 
     async def fake_interpret(message: str) -> Intent:
-        return make_intent(sort_by="newest", keywords=["cozy"])
+        return make_intent(keywords=["cozy"], **intent)
 
     result = _search(
         fake_tmdb, interpret_model=fake_interpret, rank_model=_rank_reversed
@@ -3129,12 +3195,13 @@ def test_the_rank_call_reads_the_candidate_list_last() -> None:
     assert json.loads(candidates) == json.loads(_format_candidates(found.candidates))
 
 
-def test_a_newest_search_tells_the_rank_call_to_prefer_the_newest() -> None:
+def test_a_search_in_an_asked_order_tells_the_rank_call_to_prefer_its_head() -> None:
     """Told nothing, the rank call picks the best fits, which can pass over the
-    newest titles; finish_search() can only reorder what it picked. Asked of
-    every count, one pick included, after the count and before the list."""
+    titles that lead the order asked for; finish_search() can only reorder what
+    it picked. Asked of every count, one pick included, after the count and
+    before the list."""
     fake_tmdb = FakeTMDB()
-    for _ in range(3):
+    for _ in range(6):
         fake_tmdb.ok("/discover/movie", _page(*range(101, 121)))
 
     def request_for(**intent: Any) -> str:
@@ -3155,7 +3222,16 @@ def test_a_newest_search_tells_the_rank_call_to_prefer_the_newest() -> None:
     for limit in (10, 1):
         request = request_for(sort_by="newest", limit=limit)
         assert request.index("Return") < request.index(clause)
-    assert clause not in request_for()
+    assert request_for(sort_by="vote_average.desc").endswith(
+        "These are listed highest rated first and the user asked for the best: "
+        "prefer the earliest that fit."
+    )
+    assert request_for(popular=True).endswith(
+        "These are listed most watched first and the user asked for the most "
+        "popular: prefer the earliest that fit."
+    )
+    assert "These are listed" not in request_for()
+    assert "These are listed" not in request_for(recent=True)
 
 
 def test_rank_is_told_how_many_picks_to_return() -> None:
@@ -3892,6 +3968,13 @@ def test_recent_is_cleared_where_the_request_already_says_its_dates() -> None:
     assert not make_intent(recent=True, release_year_gte=2025).recent
     assert not make_intent(recent=True, release_year_lte=1999).recent
     assert make_intent(recent=True, sort_by="vote_average.desc").recent
+
+
+def test_popular_is_cleared_beside_any_sort_but_most_votes() -> None:
+    """Every other sort is already an order the user asked for."""
+    assert not make_intent(popular=True, sort_by="vote_average.desc").popular
+    assert not make_intent(popular=True, sort_by="newest").popular
+    assert make_intent(popular=True).popular
 
 
 def test_window_start_rules() -> None:
