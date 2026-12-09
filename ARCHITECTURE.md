@@ -4,15 +4,22 @@
 
 ```mermaid
 flowchart TD
-    U([User]) --> W["web<br/>Next.js + Clerk"]
-    W --> G["gateway<br/>Go"]
-    G --> AG["agent<br/>Python + LangGraph"]
-    G --> DB[("PostgreSQL")]
-    AG -->|"catalog query"| TMDB([TMDB])
-    AG -->|"read only"| DB
+    B([Browser]) -->|pages| W["web<br/>Next.js"]
+    B -->|"REST + WebSocket"| G["gateway<br/>Go"]
+    B -->|sign-in| C([Clerk])
+    W -->|sessions| C
+    W -->|REST| G
+    G <-->|"public keys, webhooks"| C
+    G -->|"read + write"| DB[("PostgreSQL<br/>Supabase")]
+    G -->|"HTTP, streamed reply"| A
+    subgraph private ["Private network, no public address"]
+        A["agent<br/>Python, LangGraph"]
+    end
+    A -->|"film and TV data"| T([TMDB])
+    A -->|"model calls"| M([Gemini])
 ```
 
-REST between services. Each builds and deploys independently.
+Each service builds and deploys independently.
 
 ## What Holster does
 
@@ -24,7 +31,7 @@ Every service recommends from its own catalog; Holster recommends across all of 
 | Service | Language | Owns |
 |---|---|---|
 | `web` | TypeScript | UI, Clerk session |
-| `gateway` | Go | The only endpoint the browser reaches. Verifies session, owns all writes |
+| `gateway` | Go | Holster's only public API. Verifies session, owns all writes |
 | `agent` | Python | LangGraph turn, TMDB catalog tools |
 
 Three services and a database. There is no OAuth anywhere in the system: the streaming
@@ -33,8 +40,8 @@ would mean reintroducing user tokens, refresh, encryption at rest and revocation
 
 ## The thing this architecture is actually about
 
-The agent executes **model-directed control flow over untrusted text**. Film overviews,
-reviews and titles come from a public catalog anyone can edit, and user messages are
+The agent executes **model-directed control flow over untrusted text**. Film overviews
+and titles come from a public catalog anyone can edit, and user messages are
 untrusted by definition. Any of it can carry instructions aimed at the model.
 
 So the design assumes the agent will eventually be manipulated, and makes that
@@ -42,7 +49,7 @@ survivable rather than trying to prevent it:
 
 - **The agent cannot write anything.** Every mutation — subscriptions, ratings,
   messages — goes through the gateway. The model has no path to a write.
-- **The agent is not reachable from the internet.** Only the gateway is.
+- **The agent is not reachable from the internet.** Only the gateway calls it.
 - **The agent holds only app-level secrets** — the TMDB key, the LLM provider key,
   the optional LangSmith tracing key — none of which opens any user's account. Losing
   one costs a key rotation, not a user.
@@ -53,36 +60,50 @@ survivable rather than trying to prevent it:
 That last point is the load-bearing one. An open-ended "fetch this URL for me" tool
 would be less code and would undo everything above.
 
-The menu is offered once. The turn is a LangGraph graph with no cycle, bounded to two
-model calls with tools offered on the first alone, so nothing read within a turn after the
-user's message — overviews included — can pick an action. A manipulated overview can sway
-the ranking, win a bad blurb or make the turn fail, but a card's title, year and
-availability always come from TMDB. Earlier turns are another matter: history reaches both
-calls, carrying the titles each turn showed and the assistant's earlier replies, and the
-first can act on it. History is text only, never a turn's tool results, so an earlier
-turn's overviews do not come back. There the fixed menu above is the bound: history can
-choose which declared tool runs and with what arguments or reply text, never where a
-request goes. The edges `build_turn` wires in `holster_catalog/graph.py` hold the two-call
-bound, the composer being a step entered only by a turn that made no rank call; those
-edges and the bindings in `rank_node` and `google_composer`, which offer no tools, hold
-the first-call-only rule. The library's `tests/test_graph.py` walks `get_graph()` for the
-edges and reads the tools the interpret and rank calls were bound with; no test reads
-`google_composer`'s. `agent/README.md` *Catalog tool* walks each call.
+A *search term* is the one free-text value that reaches TMDB: the name of a person, a
+keyword or a title. The model picks it, or a user does: a search the browser sends back to
+page through (`POST /api/results/page`, `/guest/results/page`) can carry any name. It is
+only ever a `query` value in a path the agent's code builds. It chooses what to look for,
+never where, and what comes back is a real TMDB row.
+
+**Within a turn**, nothing read after the user's message can pick an action. The turn is a
+LangGraph graph with no cycle and at most two model calls, and only the first is offered
+tools. A manipulated overview can sway the ranking, win a bad blurb or make the turn fail,
+but a card's title, year and availability always come from TMDB.
+
+**Across turns**, history (earlier messages, replies and titles shown) reaches the
+interpret and rank calls, and the interpret call can act on it. It is text only, never
+tool results, so old overviews do not come back. The fixed menu is the bound: history can
+choose which declared tool runs, its arguments and the reply text, never where a request
+goes.
+
+**Where this is held:**
+
+- Text-only history: `Turn` in `holster_catalog/turn.py` and `historyTurn` in
+  `gateway/chat.go`.
+- Two calls: the edges `build_turn` wires in `holster_catalog/graph.py`. `MODEL_NODES`
+  names the nodes that count. The composer runs only when no rank call did.
+- Tools on the first call only: those edges, plus `rank_node` and `google_composer`,
+  which offer none.
+- Tests: the library's `tests/test_graph.py` walks `get_graph()` for the edges and reads
+  the tools the interpret and rank calls were bound with. No test reads
+  `google_composer`'s.
+
+`agent/README.md` *Catalog tool* walks each call.
 
 ## Trust boundaries
 
 Boundaries follow blast radius, not code size.
 
-**`gateway` is the only process the browser can reach.** It resolves the Clerk user ID
+**`gateway` is Holster's only public API.** It resolves the Clerk user ID
 once, at the edge, and passes it inward. It owns every write to the database.
 
-**`agent` is least trusted**, so it gets the narrowest surface: read-only database
-access scoped to catalog and conversation tables, no internet exposure, no write path,
-and only app-level keys.
+**`agent` is least trusted**, so it gets the narrowest surface: no
+internet exposure, no write path, and only app-level keys.
 
-**Database roles enforce this, not convention.** The agent connects as a role with no
-`insert`, `update` or `delete` grant. A bug or an injected instruction hits a
-permission error rather than a modified row.
+**The agent has no database connection.** The gateway sends it what it needs. If that
+changes, the role kept for it, `agent_ro`, has no `insert`, `update` or `delete` grant, so
+a write would hit a permission error.
 
 **Sign-in is optional, and what it costs is stated honestly.** A guest reaches the
 product without an account; everything user-scoped is a sign-in prompt rather than a
@@ -182,9 +203,9 @@ originally planned, because film verdicts predict film taste and music does not.
 ## Regions
 
 Streaming availability is country-specific — a title on Netflix in the US may be on a
-different service in the UK. `users.country` is set at signup and every catalog query carries
+different service in the UK. `users.country` defaults to `US`, and every catalog query carries
 `watch_region`, with one named exception: `/search/multi`, which accepts no region
-parameter. The availability check that enriches each of its results does carry one,
+parameter. The availability check that enriches each of its results uses the user's country,
 so what a card claims about streaming is still country-scoped.
 
 ## Data model
@@ -256,7 +277,7 @@ the rule it depends on and then cites this section, never the citation alone.
 - Holster holds no credential belonging to any other service, for any user.
 - A database dump yields viewing preferences and chat logs — no account access
   anywhere, because there is none to leak.
-- The agent cannot write to the database, reach the internet directly, or call an
+- The agent cannot write to the database, be reached from the internet, or call an
   endpoint outside its declared tool list.
 
 ## Attribution
