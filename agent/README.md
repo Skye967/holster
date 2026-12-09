@@ -187,7 +187,7 @@ server's, so "this year" and "last year" resolve against it rather than against 
 the model believes it is. "New" and "recent" are not read against it: the model sets
 `recent`, and the search measures its window from the same server date.
 `search_catalog`'s arguments (`SearchArgs`) are `tmdb.discover()`'s creative parameters
-plus `recent`, with no `watch_region`/`watch_providers` field, so which services results
+plus `recent` and `popular`, with no `watch_region`/`watch_providers` field, so which services results
 come from is never the model's choice. What it can choose is whether the turn asks about
 subscriptions or about rentals (`monetization`). The search node runs
 `find_candidates()`, which calls `discover()` with those parameters plus the caller's
@@ -239,10 +239,10 @@ substituted for them, so the titles that matched exactly survive being widened p
 Surviving is not the same as being picked, though: the rank call's candidate list carries
 no rung marker, so it can name only widened titles. `finish_search()` therefore guarantees every
 exact match a place itself, tops the picks up to the floor, stable-sorts by the rung
-they came from — on a `newest` search, by rung and then candidate position, since the
-rank call orders by fit and TMDB's order is the one asked for; the rank call is also
-told the list is newest first, because no reordering brings back a title it passed
-over — and only then cuts to the limit — in that order, because cutting in
+they came from — on a search in an order the user asked for, by rung and then
+candidate position, since the rank call orders by fit and TMDB's order is the one asked
+for; the rank call is also told the list's order, because no reordering brings back a
+title it passed over — and only then cuts to the limit — in that order, because cutting in
 the model's own fit order could discard every exact match a widened query found. Both
 the guarantee and the floor carry no blurb, being properties of this code rather than
 requests made of the model, for the same reason `finish_search()` validates ids rather

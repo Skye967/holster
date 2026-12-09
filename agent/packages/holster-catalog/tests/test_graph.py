@@ -142,7 +142,7 @@ def _state() -> TurnState:
             limit=10,
             floor=RESULT_FLOOR,
             taste=[],
-            newest_first=False,
+            asked_order=None,
             all_judged=False,
             all_shown=False,
         ),
