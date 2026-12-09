@@ -263,13 +263,20 @@ func TestSummarizePicksDistinguishesALookupFromASuggestion(t *testing.T) {
 	// and be read back as a recommendation that never happened.
 	picks := []agentPick{{TMDBID: 1, Title: "Heat"}}
 
-	if got := summarizePicks(picks, false); got != "Suggested: Heat" {
+	if got := summarizePicks(picks, false, false); got != "Suggested: Heat" {
 		t.Errorf("summarizePicks(discover) = %q, want %q", got, "Suggested: Heat")
 	}
-	if got := summarizePicks(picks, true); got != "Looked up: Heat" {
+	if got := summarizePicks(picks, true, false); got != "Looked up: Heat" {
 		t.Errorf("summarizePicks(lookup) = %q, want %q", got, "Looked up: Heat")
 	}
-	if got := summarizePicks(nil, true); got != "" {
+	if got := summarizePicks(picks, false, true); got != "Suggested to rent or buy: Heat" {
+		t.Errorf("summarizePicks(rent) = %q, want %q", got, "Suggested to rent or buy: Heat")
+	}
+	// A lookup names no monetization, so "Looked up" wins whatever the flag.
+	if got := summarizePicks(picks, true, true); got != "Looked up: Heat" {
+		t.Errorf("summarizePicks(lookup, renting) = %q, want %q", got, "Looked up: Heat")
+	}
+	if got := summarizePicks(nil, true, false); got != "" {
 		t.Errorf("summarizePicks(no picks) = %q, want empty", got)
 	}
 }
@@ -286,7 +293,7 @@ func TestSummarizePicksDisambiguatesRepeatedTitles(t *testing.T) {
 	}
 
 	want := "Looked up: Dune (2021), Dune (1984)"
-	if got := summarizePicks(picks, true); got != want {
+	if got := summarizePicks(picks, true, false); got != want {
 		t.Errorf("summarizePicks() = %q, want %q", got, want)
 	}
 }
@@ -300,7 +307,7 @@ func TestSummarizePicksLeavesDistinctTitlesAlone(t *testing.T) {
 	}
 
 	want := "Looked up: Star Wars, Star Wars: The Last Jedi"
-	if got := summarizePicks(picks, true); got != want {
+	if got := summarizePicks(picks, true, false); got != want {
 		t.Errorf("summarizePicks() = %q, want %q", got, want)
 	}
 }
@@ -2934,6 +2941,70 @@ func newShownTestServer(t *testing.T, reply ...agentEvent) (*httptest.Server, fu
 		return chatContext{Region: guestRegion, Providers: providers, ProviderNames: []string{"Netflix"}}, nil
 	}
 	return newGuestTestServer(t, caller, loadGuest), requests
+}
+
+// The agent re-derives monetization every turn from the message and the
+// history the gateway sends, and that history holds maxHistoryExchanges
+// exchanges. This fake stands in for the interpret call: it reads "rent"
+// wherever it appears in what it was sent, so the only thing that can carry
+// a rent search past the window is the gateway's own stored assistant text.
+func TestARentSearchStaysARentSearchPastTheHistoryWindow(t *testing.T) {
+	var mu sync.Mutex
+	var got []agentChatRequest
+	caller := func(ctx context.Context, req agentChatRequest) (<-chan agentEvent, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, req)
+		monetization := "subscription"
+		if strings.Contains(req.Message, "rent") || slices.ContainsFunc(req.History, func(h historyTurn) bool {
+			return strings.Contains(h.Text, "rent")
+		}) {
+			monetization = "rent"
+		}
+		ch := make(chan agentEvent, 3)
+		ch <- agentEvent{Type: "intent", Intent: json.RawMessage(
+			fmt.Sprintf(`{"media_type":"movie","monetization":%q}`, monetization))}
+		results := picksEvent(len(got))
+		results.Kind = "search"
+		ch <- results
+		ch <- agentEvent{Type: "done"}
+		close(ch)
+		return ch, nil
+	}
+	loadGuest := func(_ context.Context, providers []int) (chatContext, error) {
+		return chatContext{Region: guestRegion, Providers: providers, ProviderNames: []string{"Netflix"}}, nil
+	}
+	conn := dialGuest(t, newGuestTestServer(t, caller, loadGuest))
+
+	sendAndDrain(t, conn, guestMessage("t1", "a thriller I can rent", []int{8}))
+	for i := range maxHistoryExchanges {
+		sendAndDrain(t, conn, guestMessage(fmt.Sprintf("t%d", i+2), "show me more", []int{8}))
+	}
+	events := sendAndDrain(t, conn, guestMessage("last", "show me more", []int{8}))
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != maxHistoryExchanges+2 {
+		t.Fatalf("agent called %d times, want %d", len(got), maxHistoryExchanges+2)
+	}
+	last := got[len(got)-1]
+	for _, h := range last.History {
+		if strings.Contains(h.Text, "I can rent") {
+			t.Fatalf("the last turn's history still holds the original request %q — the test no longer reaches past the window", h.Text)
+		}
+		if h.Role == "assistant" && !strings.HasPrefix(h.Text, "Suggested to rent or buy: ") {
+			t.Errorf("history assistant text = %q, want the rent prefix", h.Text)
+		}
+	}
+	var line string
+	for _, ev := range events {
+		if ev.Type == "interpreting" {
+			line = ev.Text
+		}
+	}
+	if !strings.Contains(line, "to rent or buy") || strings.Contains(line, "Netflix") {
+		t.Errorf("last turn's interpreting line = %q, want the rent clause and no provider clause", line)
+	}
 }
 
 // A second "show me more" must not re-offer what the first

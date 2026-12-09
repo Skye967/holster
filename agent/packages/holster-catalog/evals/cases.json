@@ -142,6 +142,60 @@
     "args": {"media_type": "movie", "monetization": "rent"}
   },
   {
+    "id": "more-carries-rent-past-the-window",
+    "message": "show me more",
+    "history": [
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Prisoners, Nightcrawler"},
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Gone Girl, Zodiac"},
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Sicario, Wind River"},
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Collateral, Drive"},
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Heat, The Town"}
+    ],
+    "tool": "search_catalog",
+    "args": {"monetization": "rent"}
+  },
+  {
+    "id": "more-after-switch-to-services-is-subscription",
+    "message": "show me more",
+    "history": [
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Heat, The Town"},
+      {"role": "user", "text": "something on my services instead"},
+      {"role": "assistant", "text": "Nothing new turned up on your services — try a different genre or a wider year range."}
+    ],
+    "tool": "search_catalog",
+    "args": {"monetization": "subscription"}
+  },
+  {
+    "id": "more-after-empty-new-request-is-subscription",
+    "message": "show me more",
+    "history": [
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Heat, The Town"},
+      {"role": "user", "text": "funny tv shows"},
+      {"role": "assistant", "text": "Nothing matched that. Try loosening what you're looking for."}
+    ],
+    "tool": "search_catalog",
+    "args": {"monetization": "subscription"}
+  },
+  {
+    "id": "new-request-after-rent-lines-is-subscription",
+    "message": "any comedies?",
+    "history": [
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Prisoners, Nightcrawler"},
+      {"role": "user", "text": "show me more"},
+      {"role": "assistant", "text": "Suggested to rent or buy: Heat, The Town"}
+    ],
+    "tool": "search_catalog",
+    "args": {"monetization": "subscription"}
+  },
+  {
     "id": "best-is-vote-average",
     "message": "the highest rated war movies",
     "tool": "search_catalog",

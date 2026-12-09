@@ -191,7 +191,7 @@ plus `recent` and `popular`, with no `watch_region`/`watch_providers` field, so 
 come from is never the model's choice. What it can choose is whether the turn asks about
 subscriptions or about rentals (`monetization`). The search node runs
 `find_candidates()`, which calls `discover()` with those parameters plus the caller's
-real region, and the caller's real providers unless the message asked to rent — a rent
+real region, and the caller's real providers unless the turn asks about rentals — a rent
 turn has no provider list to filter on, and what a card claims about streaming is cut to
 the caller's subscriptions either way, when availability is merged in. The rank call has
 the model pick and explain the *real* candidates that came back — its output schema
@@ -356,7 +356,7 @@ the outcome prompt and to the interpret prompt, where it frames every `answer` k
 Those two produce the text the gateway stores as the turn's assistant text, which is read
 back into the next turn's interpret call, where a named film reads as a title request and
 a number as a limit. A blurb is exempt: only its title reaches history, in the gateway's
-"Suggested: …" line.
+"Suggested: …" or "Suggested to rent or buy: …" line.
 
 `answer` has four kinds — `capability`, `clarifying`, `chat` for film and TV talk that
 wants no search ("is Heat any good?"), and `off_topic` for a decline. The kind never

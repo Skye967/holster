@@ -422,7 +422,7 @@ def test_unresolvable_title_falls_back_to_a_template_quoting_the_name() -> None:
 
 def test_results_mark_a_lookup_so_history_says_what_happened() -> None:
     """gateway/chat.go's summarizePicks reads this to choose between
-    "Looked up:" and "Suggested:", and that text is what the next turn's
+    "Looked up:" and a "Suggested" line, and that text is what the next turn's
     interpret call sees. Drop the field and a lookup is stored, and read back,
     as a recommendation the assistant never made."""
     fake_tmdb = FakeTMDB()

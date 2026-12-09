@@ -1147,7 +1147,16 @@ func friendlyError(reason string) string {
 // what actually happened: "Suggested" on a turn that answered a lookup would
 // claim a recommendation the assistant never made -- and would then be read
 // back as one.
-func summarizePicks(picks []agentPick, isLookup bool) string {
+//
+// A rent search says so here because the interpret call re-derives
+// monetization each turn from the message and this history: once the
+// user's "I can rent" leaves the window (maxHistoryExchanges), this line is
+// what carries it into "show me more". holster_catalog/catalog_tool.py
+// quotes all three prefixes in _INTERPRET_SYSTEM_PROMPT and matches the two
+// "Suggested" ones by that shared word in SearchArgs.monetization's
+// description, so a new suggestion prefix must also begin "Suggested"; a
+// change to a prefix belongs wherever it is quoted.
+func summarizePicks(picks []agentPick, isLookup, renting bool) string {
 	if len(picks) == 0 {
 		return ""
 	}
@@ -1168,8 +1177,11 @@ func summarizePicks(picks []agentPick, isLookup bool) string {
 		}
 	}
 	verb := "Suggested: "
-	if isLookup {
+	switch {
+	case isLookup:
 		verb = "Looked up: "
+	case renting:
+		verb = "Suggested to rent or buy: "
 	}
 	return verb + strings.Join(titles, ", ")
 }
@@ -1314,6 +1326,7 @@ func (h *Handler) runTurn(
 	// HTTP call notices, that call's cancellation closes `events`
 	// (newAgentCaller) and the post-loop fallback below handles it.
 	var search json.RawMessage
+	var renting bool
 	for ev := range events {
 		switch ev.Type {
 		case "intent":
@@ -1323,6 +1336,7 @@ func (h *Handler) runTurn(
 			search = ev.Intent
 			var intent agentIntent
 			if err := json.Unmarshal(ev.Intent, &intent); err == nil {
+				renting = intent.renting()
 				line := interpretingLine(intent, chatCtx.ProviderNames)
 				h.sendProgressEvent(turnCtx, conn, turnID, outboundEvent{Type: "interpreting", Text: line})
 			} else {
@@ -1334,7 +1348,7 @@ func (h *Handler) runTurn(
 			}
 			// Touches no rec field, unlike "results" and "message" below: the
 			// opener is not the turn's answer, so a results turn still stores
-			// "Suggested: ..." and an empty turn still stores its outcome
+			// summarizePicks' line and an empty turn still stores its outcome
 			// sentence.
 			h.sendProgressEvent(turnCtx, conn, turnID, outboundEvent{Type: "reply", Text: ev.Text})
 		case "results":
@@ -1355,7 +1369,7 @@ func (h *Handler) runTurn(
 			// composes that text but falls back to a non-empty template when
 			// the model returns nothing usable (holster_catalog's compose node
 			// and _capability_message) — so no matching guard is needed there.
-			if summary := summarizePicks(ev.Picks, ev.Kind == "lookup"); summary != "" {
+			if summary := summarizePicks(ev.Picks, ev.Kind == "lookup", renting); summary != "" {
 				rec.ok = true
 				rec.userText = text
 				rec.assistantText = summary
@@ -1439,7 +1453,7 @@ func interpretingLine(intent agentIntent, providerNames []string) string {
 	if intent.Recent {
 		subject = "new " + subject
 	}
-	renting := intent.Monetization == "rent"
+	renting := intent.renting()
 
 	var clauses []string
 	// First, and a clause rather than part of the subject: glued to the noun
@@ -1686,13 +1700,16 @@ type agentIntent struct {
 	// "subscription" or "rent" — which of the two questions the turn asked.
 	// interpretingLine adds a clause for it and drops the provider suffix: a
 	// rent search carries no provider list, so naming the user's services
-	// would describe a filter that did not run.
+	// would describe a filter that did not run. runTurn also passes it to
+	// summarizePicks (see there).
 	Monetization string `json:"monetization"`
 	// "new" or "recent" with no year named. The agent turns it into a
 	// release-date window that widens on its own, so the line says "new"
 	// rather than a range; where the search landed is the results note's job.
 	Recent bool `json:"recent"`
 }
+
+func (i agentIntent) renting() bool { return i.Monetization == "rent" }
 
 // agentPick mirrors one entry of chat.py's "results" event: a tmdb.Title
 // merged with per-title runtime/cast (tmdb.TitleDetails), resolved genre

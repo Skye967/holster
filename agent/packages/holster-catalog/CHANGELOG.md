@@ -5,6 +5,15 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.7.1 - 2026-12-08
+
+### Fixed
+
+- A "show me more" stays a rent search after the user's own request has left the
+  history window: `SearchArgs.monetization` reads the gateway's "Suggested to rent or
+  buy:" line as that request, and the interpret prompt counts that line's titles as
+  already in the conversation.
+
 ## 0.7.0 - 2026-12-08
 
 ### Added
