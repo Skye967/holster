@@ -122,8 +122,8 @@ data is far too sparse to survive an AND. Subscription queries ask for `flatrate
 which TMDB does not hold a rental store's id to (see the comment in `discover_page()`); a
 caller wanting rentals asks for them by name (`monetization="rent"`), which filters on
 `rent|buy` and carries no provider list — passing one raises. No
-results is an empty list; only TMDB being unreachable or 429/5xx
-raises `TMDBUnavailable`. It takes no URL, endpoint, or raw query from its caller —
+results is an empty list; TMDB being unreachable, 429/5xx, a body that is not a JSON object,
+or a `discover` answer without a `results` key raises `TMDBUnavailable`. It takes no URL, endpoint, or raw query from its caller —
 every path is built here from a validated media type or a literal — and reads no
 environment — the token is passed to `TMDBClient(...)`.
 

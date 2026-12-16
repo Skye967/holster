@@ -5,6 +5,29 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.9.0 - 2026-12-16
+
+### Added
+
+- `RowCache`, which keeps what a browse row fetched for six hours, for every caller with
+  the same region and services. It holds up to 1,000 rows, at most about 50 MB, and
+  drops the least recently used first. Concurrent `row_cards()` calls for the same uncached
+  row share one fetch, and a fetch that fails is not kept.
+
+### Changed
+
+- `row_cards()` and `row_page()` require `cache`, a `RowCache`. `row_cards()` makes no TMDB
+  request for a cached row. `row_page()` answers from the cache the pages the row's cards
+  were drawn from, the first five of a shuffled row, and fetches any other without keeping
+  it.
+
+### Fixed
+
+- `TMDBClient.discover_page()` raises `TMDBUnavailable` for a 200 whose body has no
+  `results`, TMDB's error body, where it read as a search that matched nothing. A chat
+  search, a results page and a browse row now fail on it as they do when TMDB is
+  unreachable, and a search past its first page keeps what it found instead of widening.
+
 ## 0.8.0 - 2026-12-16
 
 ### Added

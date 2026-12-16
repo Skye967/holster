@@ -25,7 +25,7 @@ Import from the package root: `__all__` is the public API and what the version c
 | `holster_catalog.catalog_tool` | The declared tools, the prompts and the catalog ladder |
 | `holster_catalog.graph` | The turn as a LangGraph graph: `build_turn`, `CatalogGraph`, `TurnContext`, `TurnState` |
 | `holster_catalog.turn` | `stream_turn`, `Turn`, the events `Opener` and `Intent`, the outcomes `Results` and `Message` |
-| `holster_catalog.rows` | The browse page's row table: `row_list`, `row_cards`, `row_page`, `browse_day` |
+| `holster_catalog.rows` | The browse page's row table: `row_list`, `row_cards`, `row_page`, `browse_day`, and `RowCache`, which keeps what a row fetched for six hours |
 | `holster_catalog.testing` | Test doubles: `FakeTMDB`, `ScriptedChatModel`, scripted replies |
 
 `holster_catalog.testing` ships because the service's tests need it too. It is outside
