@@ -3,6 +3,7 @@
 import { useAuth } from "@clerk/nextjs"
 import {
   Bookmark,
+  House,
   Info,
   LogIn,
   MessageSquare,
@@ -39,6 +40,7 @@ import {
 import { signInHref } from "@/lib/guest"
 
 const nav = [
+  { title: "Home", href: "/browse", icon: House },
   { title: "Chat", href: "/chat", icon: MessageSquare },
   { title: "Watchlist", href: "/watchlist", icon: Bookmark },
   { title: "Connections", href: "/connections", icon: Plug },
@@ -207,7 +209,7 @@ export function AppSidebar({ guest }: { guest: boolean }) {
   return (
     <Sidebar>
       <SidebarHeader className="px-3 py-3">
-        <Link href="/chat" className="text-base font-semibold tracking-tight">
+        <Link href="/browse" className="text-base font-semibold tracking-tight">
           Holster
         </Link>
       </SidebarHeader>

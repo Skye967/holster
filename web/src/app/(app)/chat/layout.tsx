@@ -15,9 +15,8 @@ import { needsOnboarding } from "@/lib/subscriptions"
 // Accounts only. A guest with nothing picked goes straight into chat: the
 // agent already answers that turn from a template pointing at Connections
 // (agent/chat.py's NO_PROVIDERS_MESSAGE), so the nudge arrives in context
-// instead of as a wall — and a wall here would strand onboarding's "Skip for
-// now", which links to /chat. It would also be the first thing an account
-// sees when its session ends, claiming it has no services when it has several.
+// instead of as a wall. A wall would also meet an account whose session ended
+// mid-chat, claiming it has no services when it has several.
 export default async function ChatLayout({ children }: LayoutProps<"/chat">) {
   const session = await getSession()
   if (session.guestProviders === null && (await needsOnboarding(session))) {

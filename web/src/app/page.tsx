@@ -5,5 +5,5 @@ import { needsOnboarding } from "@/lib/subscriptions"
 
 export default async function Home() {
   const session = await getSession()
-  redirect((await needsOnboarding(session)) ? "/onboarding" : "/chat")
+  redirect((await needsOnboarding(session)) ? "/onboarding" : "/browse")
 }

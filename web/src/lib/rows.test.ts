@@ -5,10 +5,19 @@ import {
   fetchRowCards,
   fetchRowPage,
   fetchRows,
+  fetchTitleDetails,
   retryRateLimited,
 } from "./rows"
 
 const getToken = async () => "token"
+const card = {
+  tmdb_id: 550,
+  media_type: "movie" as const,
+  title: "Fight Club",
+  year: 1999,
+  poster_url: "https://image.tmdb.org/t/p/w342/poster.jpg",
+  vote_average: 8.4,
+}
 const noToken = (() => {
   throw new Error("a guest request asked for a token")
 }) as never
@@ -64,6 +73,13 @@ describe("the row requests", () => {
         fetchRowPage("comedy-movies", 3, providers, token),
       body: { row_id: "comedy-movies", page: 3 },
     },
+    {
+      name: "a title's details",
+      path: "/titles/details",
+      send: (providers: number[] | null, token: typeof getToken) =>
+        fetchTitleDetails(card, providers, token),
+      body: { tmdb_id: 550, media_type: "movie" },
+    },
   ]
 
   for (const { name, path, send, body } of posts) {
@@ -98,6 +114,11 @@ describe("the row requests", () => {
       })
     })
   }
+
+  test("details marked unavailable are a failure", async () => {
+    stub(200, { tmdb_id: 550, media_type: "movie", unavailable: true })
+    await expect(fetchTitleDetails(card, null, getToken)).rejects.toThrow()
+  })
 
   test("a 429 is a RowsRateLimitedError", async () => {
     stub(429)

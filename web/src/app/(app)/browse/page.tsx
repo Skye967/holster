@@ -8,7 +8,12 @@ export default async function BrowsePage() {
   // Guests too, unlike chat/layout.tsx: chat can answer a guest with no
   // services, but here every row would come back empty.
   if (await needsOnboarding(session)) {
-    return <MissingServicesNotice title="Browse" />
+    return (
+      <MissingServicesNotice
+        title="Browse"
+        guestReturnTo={session.userId ? undefined : "/browse"}
+      />
+    )
   }
 
   return (

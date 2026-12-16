@@ -5,10 +5,13 @@ import { ChevronLeft, ChevronRight } from "lucide-react"
 import { useEffect, useId, useRef, useState } from "react"
 
 import { PosterCard, PosterCardSkeleton } from "@/components/browse/poster-card"
+import { SeeAllDialog } from "@/components/browse/see-all-dialog"
+import type { VerdictProps } from "@/components/chat/title-card"
 import { Button } from "@/components/ui/button"
 import { gatewayErrorText } from "@/lib/gateway"
 import {
   MIN_ROW_CARDS,
+  ROW_SIZE,
   ROWS_FAILED_TEXT,
   fetchRowCards,
   retryRateLimited,
@@ -16,12 +19,14 @@ import {
   type RowEntry,
 } from "@/lib/rows"
 import { cn } from "@/lib/utils"
-import { verdictKey, type Verdict } from "@/lib/verdicts"
+import { verdictKey } from "@/lib/verdicts"
 
 // Shared by the cards and their placeholders, so one replaces the other in
 // place. The negative margin and equal padding run the row to the page's
-// edges (browse/page.tsx's p-6); scroll-px-6 keeps snapping inside them.
-const TRACK_CLASS = "-mx-6 flex gap-3 px-6"
+// edges (browse/page.tsx's p-6); scroll-px-6 keeps snapping inside them. The
+// same trick up and down leaves room for a card's focus ring, which the
+// scrolling list would otherwise cut off.
+const TRACK_CLASS = "-mx-6 -my-1 flex gap-3 px-6 py-1"
 const ITEM_CLASS = "w-35 shrink-0"
 
 export function RowPlaceholder() {
@@ -43,24 +48,28 @@ export function BrowseRow({
   row,
   eager,
   guestProviders,
-  verdicts,
   onHide,
+  ...verdictProps
 }: {
   row: RowEntry
   // Load the posters at once rather than as they scroll into view.
   eager: boolean
   guestProviders: number[] | null
-  verdicts: Record<string, Verdict>
   // Must keep its identity between renders: a new one restarts the effect
   // below, which fetches the row again.
   onHide: (rowId: string, error: string | null) => void
-}) {
+} & VerdictProps) {
   const { getToken } = useAuth()
   const [data, setData] = useState<RowCards | null>(null)
   // Whether a mouse is over the row, which shows the arrows. Not CSS hover: a
   // tap sets that too, before the browser picks what was tapped, so on a
   // laptop with a touch screen the arrow would take a tap meant for the card
   // under it.
+  //
+  // Read from pointerover, not pointerenter: events from a dialog opened in the
+  // row bubble here through React's tree, though the dialog is elsewhere in the
+  // DOM, and one that closes under the mouse sends no leave. So the target is
+  // checked against the DOM.
   const [mouseOver, setMouseOver] = useState(false)
   const sectionRef = useRef<HTMLElement>(null)
   const trackRef = useRef<HTMLUListElement>(null)
@@ -111,7 +120,12 @@ export function BrowseRow({
   return (
     <section
       ref={sectionRef}
-      onPointerEnter={(e) => setMouseOver(e.pointerType === "mouse")}
+      onPointerOver={(e) =>
+        setMouseOver(
+          e.pointerType === "mouse" &&
+            e.currentTarget.contains(e.target as Node),
+        )
+      }
       onPointerLeave={() => setMouseOver(false)}
     >
       <h2 id={headingId} className="mb-3 text-base font-semibold">
@@ -128,18 +142,29 @@ export function BrowseRow({
             aria-labelledby={headingId}
             className={`${TRACK_CLASS} no-scrollbar snap-x scroll-px-6 overflow-x-auto motion-safe:scroll-smooth`}
           >
-            {data.cards.map((card) => {
-              const key = verdictKey(card.tmdb_id, card.media_type)
-              return (
-                <li key={key} className={`${ITEM_CLASS} snap-start`}>
-                  <PosterCard
-                    card={card}
-                    verdict={verdicts[key]}
-                    eager={eager}
-                  />
-                </li>
-              )
-            })}
+            {data.cards.map((card) => (
+              <li
+                key={verdictKey(card.tmdb_id, card.media_type)}
+                className={`${ITEM_CLASS} snap-start`}
+              >
+                <PosterCard
+                  card={card}
+                  eager={eager}
+                  guestProviders={guestProviders}
+                  {...verdictProps}
+                />
+              </li>
+            ))}
+            {data.total_results > ROW_SIZE && (
+              <li className={`${ITEM_CLASS} snap-start`}>
+                <SeeAllDialog
+                  rowId={data.id}
+                  heading={heading}
+                  guestProviders={guestProviders}
+                  {...verdictProps}
+                />
+              </li>
+            )}
           </ul>
           <ScrollButton
             label={`Scroll ${heading} left`}

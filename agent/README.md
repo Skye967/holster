@@ -383,7 +383,7 @@ from that one cause, so they cannot disagree. A composer call that fails or outl
 the answer it already has.
 
 What stays hand-written: `chat.py`'s `NO_PROVIDERS_MESSAGE`, because that turn reaches
-no model at all and is the first message most new visitors see; `gateway/chat.go`'s
+no model at all and its advice is always the same; `gateway/chat.go`'s
 error copy, guest cap and rate-limit line, because if the model is what failed it cannot
 write its own apology; and `_relaxed_note`, whose count is computed after `finish_search()` has cut
 the picks, so no call is in flight to write it.

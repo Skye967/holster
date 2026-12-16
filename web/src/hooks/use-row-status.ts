@@ -7,7 +7,7 @@ export interface RowStatus {
 
 // The per-row {pending, error?} status map shared by app-sidebar.tsx's delete,
 // watchlist-view.tsx's remove/judge, streaming-picker.tsx's subscribe toggle
-// and chat-panel.tsx's verdict write. K is string or number so
+// and use-verdicts.ts's verdict write. K is string or number so
 // streaming-picker's numeric provider_id keys fit alongside the others'.
 export function useRowStatus<K extends string | number>() {
   const [status, setStatus] = useState<Record<K, RowStatus>>(

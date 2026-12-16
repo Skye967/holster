@@ -5,8 +5,9 @@ import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { BrowseRow, RowPlaceholder } from "@/components/browse/browse-row"
-import { Button } from "@/components/ui/button"
+import { LoadError } from "@/components/browse/load-error"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useVerdicts } from "@/hooks/use-verdicts"
 import { gatewayErrorText } from "@/lib/gateway"
 import {
   ROWS_FAILED_TEXT,
@@ -14,7 +15,6 @@ import {
   retryRateLimited,
   type RowEntry,
 } from "@/lib/rows"
-import { fetchVerdicts, verdictKey, type Verdict } from "@/lib/verdicts"
 
 // guestProviders is null for an account; a guest's ticked services otherwise.
 // The cookie that holds them is httpOnly, so they reach the browser's code
@@ -70,7 +70,7 @@ function BrowseRows({
   const [hidden, setHidden] = useState<Map<string, string | null>>(
     () => new Map(),
   )
-  const [verdicts, setVerdicts] = useState<Record<string, Verdict>>({})
+  const verdictProps = useVerdicts(guest)
 
   const hide = useCallback((rowId: string, error: string | null) => {
     setHidden((prev) => new Map(prev).set(rowId, error))
@@ -92,29 +92,6 @@ function BrowseRows({
     return () => controller.abort()
   }, [ready, guestProviders, getToken])
 
-  useEffect(() => {
-    if (guest || !isLoaded) return
-    let cancelled = false
-    fetchVerdicts(getToken)
-      .then((entries) => {
-        if (cancelled) return
-        setVerdicts(
-          Object.fromEntries(
-            entries.map((e) => [
-              verdictKey(e.tmdb_id, e.media_type),
-              e.verdict,
-            ]),
-          ),
-        )
-      })
-      .catch(() => {
-        // Best-effort: cards just render unmarked if this fails.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [guest, isLoaded, getToken])
-
   // A row that fails is dropped without a word while others show. With none
   // left, any failure makes it "something broke"; only when every row was
   // short of titles is it "nothing matched" (ARCHITECTURE.md's Failure rules:
@@ -126,21 +103,7 @@ function BrowseRows({
     (allHidden ? [...hidden.values()].find((text) => text !== null) : null)
 
   if (error) {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-11 sm:h-7"
-          onClick={onRetry}
-        >
-          Try again
-        </Button>
-      </div>
-    )
+    return <LoadError text={error} onRetry={onRetry} />
   }
 
   if (allHidden) {
@@ -179,8 +142,8 @@ function BrowseRows({
           row={row}
           eager={i === 0}
           guestProviders={guestProviders}
-          verdicts={verdicts}
           onHide={hide}
+          {...verdictProps}
         />
       ))}
     </div>
