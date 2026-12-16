@@ -7,7 +7,8 @@ const nextConfig: NextConfig = {
   images: {
     // TMDB's CDN for poster/logo images — holster_catalog/tmdb.py builds these URLs
     // (see ../CLAUDE.md's attribution note); every surface that renders one
-    // (the picker's provider logos, the chat's title cards) needs this entry.
+    // (such as the picker's provider logos and the chat's title cards) needs
+    // this entry.
     remotePatterns: [{ protocol: "https", hostname: "image.tmdb.org" }],
   },
 }

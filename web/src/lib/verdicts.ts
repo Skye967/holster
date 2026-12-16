@@ -19,7 +19,7 @@ export interface VerdictEntry {
 // One verdict map entry per title, not per media type + id pair as two
 // separate keys — matches title_verdicts' composite primary key, and lets a
 // title repeated across turns (e.g. "show me more" re-showing a result), or
-// shown on both chat and the watchlist, share the same entry.
+// shown on several pages (chat, the watchlist, browse), share the same entry.
 export function verdictKey(tmdbId: number, mediaType: "movie" | "tv"): string {
   return `${mediaType}:${tmdbId}`
 }
@@ -59,8 +59,8 @@ export class VerdictStaleError extends Error {}
 export const VERDICT_STALE_TEXT =
   "That title's rating changed since you last saw it — reload and try again"
 
-// One round trip for the caller's whole verdict set, so chat-panel.tsx can
-// hydrate every title card's saved/judged state without a request per card.
+// One round trip for the caller's whole verdict set, so a page can mark every
+// title card as saved or judged without a request per card.
 export async function fetchVerdicts(
   getToken: GetToken,
 ): Promise<VerdictEntry[]> {

@@ -21,7 +21,7 @@ import { needsOnboarding } from "@/lib/subscriptions"
 export default async function ChatLayout({ children }: LayoutProps<"/chat">) {
   const session = await getSession()
   if (session.guestProviders === null && (await needsOnboarding(session))) {
-    return <MissingServicesNotice />
+    return <MissingServicesNotice title="Chat" />
   }
 
   return (

@@ -22,7 +22,11 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <SidebarProvider defaultOpen={defaultOpen}>
       <AppSidebar guest={!userId} />
-      <SidebarInset>
+      {/* min-w-0: beside the desktop sidebar, a row of cards wider than the
+          space left (the browse page's) would otherwise hold this flex item
+          at the full width of the window, and the whole page would scroll
+          sideways by the sidebar's width. */}
+      <SidebarInset className="min-w-0">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
           <SidebarTrigger />
         </header>
