@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -68,30 +67,11 @@ type providerCatalogEntry struct {
 // is its own type rather than forced into that one.
 type agentProviderCaller func(ctx context.Context, region string) ([]Provider, error)
 
-// newAgentProviderCaller mirrors newAgentCaller's shape (chat.go) for a
-// simple, non-streaming call to the agent's GET /providers.
+// newAgentProviderCaller is callAgentJSON (results.go) for GET /providers.
 func newAgentProviderCaller(client *http.Client, baseURL string) agentProviderCaller {
 	return func(ctx context.Context, region string) ([]Provider, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		return callAgentJSON[[]Provider](ctx, client, http.MethodGet,
 			baseURL+"/providers?region="+url.QueryEscape(region), nil)
-		if err != nil {
-			return nil, err
-		}
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("agent: unexpected status %d", resp.StatusCode)
-		}
-
-		var providers []Provider
-		if err := json.NewDecoder(resp.Body).Decode(&providers); err != nil {
-			return nil, err
-		}
-		return providers, nil
 	}
 }
 

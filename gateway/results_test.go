@@ -21,10 +21,10 @@ import (
 const testSearch = `{"media_type":"movie","genres":["Crime"]}`
 
 // newResultsTestServer wires a full Handler (real routing/auth) with fake
-// loadChatCtx/callAgentResultsPage, mirroring newWatchlistTestServer. The page
-// limiter is unlimited unless an opt replaces it, as newGuestTestServer does
-// for the guest socket's: otherwise every request here shares one IP and one
-// user, and the third trips the production burst.
+// loadChatCtx/callAgentResultsPage, mirroring newWatchlistTestServer. The page,
+// row and details limiters are unlimited unless an opt replaces them, as
+// newGuestTestServer does for the guest socket's: otherwise every request here
+// shares one IP and one user, and soon trips the production burst.
 func newResultsTestServer(t *testing.T,
 	loadChatCtx func(context.Context, string) (chatContext, error),
 	callAgentResultsPage agentResultsPageCaller,
@@ -47,7 +47,7 @@ func newResultsTestServer(t *testing.T,
 		loadChatCtx, noopLoadGuestChatCtx, noopAgentCaller, t.Context(),
 		noopLoadProviders, noopSaveSubscription,
 		noopLoadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles, callAgentResultsPage,
+		noopLoadWatchlistItems, noopCallAgentTitles, callAgentResultsPage, noopAgentRows,
 		noopLoadConversation, noopLoadConversationTurns, noopSaveMessages,
 		noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail,
@@ -56,6 +56,8 @@ func newResultsTestServer(t *testing.T,
 		t.Fatal(err)
 	}
 	h.pageLimiters = newRateLimiters(t.Context(), rate.Inf, 1000, time.Hour, time.Hour)
+	h.rowLimiters = newRateLimiters(t.Context(), rate.Inf, 1000, time.Hour, time.Hour)
+	h.detailsLimiters = newRateLimiters(t.Context(), rate.Inf, 1000, time.Hour, time.Hour)
 	for _, opt := range opts {
 		opt(h)
 	}

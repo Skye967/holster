@@ -140,8 +140,9 @@ func (h *Handler) chatTicket(w http.ResponseWriter, r *http.Request) {
 // itself: a browser can't read a rejected upgrade's status, so nothing here
 // refuses a connection.
 //
-// A guest also reaches POST /guest/results/page (results.go), which has its
-// own bucket and doesn't count toward the turn cap below.
+// A guest also reaches the results page, the browse rows and one title's
+// details over plain HTTP (results.go, rows.go, details.go). Each of the three
+// has its own bucket, and none counts toward the turn cap below.
 
 // Every account is provisioned into users.country's default
 // (20260831230634_streaming.sql), so a guest hard-wired to the same value sees
@@ -168,11 +169,12 @@ const defaultGuestTurnCap = 20
 const guestTurnCapText = "That's as far as I can go without an account — sign in and we can keep going."
 
 // rateLimiters is a token bucket per key — a guest's address or a Clerk user
-// ID — shared by every request carrying that key. Two instances: the guest
+// ID — shared by every request carrying that key. Four instances: the guest
 // socket's, keyed by guestIP and shared by every guest socket from it
 // (deliberately not per-socket, since opening a fresh socket must not hand a
-// client a fresh budget), and the results page's (results.go), keyed by
-// guestIP for guests and by user ID for accounts. In-memory and
+// client a fresh budget), and the results page's (results.go), the browse
+// rows' (rows.go) and the title details' (details.go), each keyed by guestIP
+// for guests and by user ID for accounts. In-memory and
 // single-instance, same limitation as chatTicketStore.
 //
 // IP extraction (see guestIP below) reads r.RemoteAddr, not
@@ -1750,7 +1752,7 @@ type agentPick struct {
 	// watch_link as a required `string | null`.
 	WatchLink *string `json:"watch_link"`
 	Blurb     string  `json:"blurb"`
-	// True only for a watchlist row whose TMDB lookup
+	// True only for a watchlist row or a title's details whose TMDB lookup
 	// failed or the id no longer resolves — every other field on such a
 	// row is then a Go zero value, not real data. Absent (false) on every
 	// /chat pick.

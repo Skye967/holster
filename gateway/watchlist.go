@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -20,7 +17,11 @@ import (
 // providersRefreshTimeout's two-calls-total case. servePage (results.go)
 // uses it too, though a page runs three stages in turn (name lookups,
 // discover, enrichment), each with its own retry wait, so a slow TMDB can
-// 503 a page the agent then finishes anyway.
+// 503 a page the agent then finishes anyway. The browse rows (rows.go) and
+// one title's details (details.go) use it as well. "Today's pick" can read
+// three rows in turn and pass it on a slow TMDB; the agent keeps going after
+// the gateway gives up and caches each row it finishes, so a retry does not
+// fetch those again.
 var watchlistTimeout = 20 * time.Second
 
 // watchlistItem is one title_verdicts row scoped to want_to_watch — the DB
@@ -79,38 +80,13 @@ type agentTitlesRequest struct {
 // agent's POST /titles — see newAgentTitlesCaller.
 type agentTitlesCaller func(ctx context.Context, req agentTitlesRequest) ([]agentPick, error)
 
-// newAgentTitlesCaller mirrors newAgentCaller's request-building (chat.go)
-// and newAgentProviderCaller's non-streaming response handling
-// (providers.go): a plain JSON POST, decoded straight into []agentPick —
-// /titles' response is the same enriched-pick shape /chat's "results" event
-// already carries, just with blurb "" and each row possibly degraded
-// (agentPick.Unavailable).
+// newAgentTitlesCaller is callAgentJSON (results.go) for POST /titles, decoded
+// straight into []agentPick: /titles' response is the same enriched-pick shape
+// /chat's "results" event already carries, just with blurb "" and each row
+// possibly degraded (agentPick.Unavailable).
 func newAgentTitlesCaller(client *http.Client, baseURL string) agentTitlesCaller {
 	return func(ctx context.Context, req agentTitlesRequest) ([]agentPick, error) {
-		body, err := json.Marshal(req)
-		if err != nil {
-			return nil, err
-		}
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/titles", bytes.NewReader(body))
-		if err != nil {
-			return nil, err
-		}
-		httpReq.Header.Set("Content-Type", "application/json")
-
-		resp, err := client.Do(httpReq)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("agent: unexpected status %d", resp.StatusCode)
-		}
-
-		var picks []agentPick
-		if err := json.NewDecoder(resp.Body).Decode(&picks); err != nil {
-			return nil, err
-		}
-		return picks, nil
+		return callAgentJSON[[]agentPick](ctx, client, http.MethodPost, baseURL+"/titles", req)
 	}
 }
 

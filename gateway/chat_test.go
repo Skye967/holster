@@ -641,7 +641,7 @@ func newChatTestServerWithConversations(
 		loadCtx, noopLoadGuestChatCtx, callAgent, t.Context(),
 		noopLoadProviders, noopSaveSubscription,
 		loadVerdicts, noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
+		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage, noopAgentRows,
 		loadConversation, noopLoadConversationTurns, saveMessages,
 		noopLoadConversationSummaries, noopDeleteConversation,
 		testWebhookSecretBytes, noopDeleteUser, noopUpdateUserEmail,
@@ -2446,7 +2446,8 @@ func newGuestTestServer(t *testing.T, callAgent agentCaller, loadGuestChatCtx fu
 		noopSaveSubscription,
 		func(context.Context, string) ([]Verdict, error) { forbid("loadVerdicts"); return nil, nil },
 		noopSaveVerdict,
-		noopLoadWatchlistItems, noopCallAgentTitles, noopCallAgentResultsPage,
+		func(context.Context, string) ([]watchlistItem, error) { forbid("loadWatchlistItems"); return nil, nil },
+		noopCallAgentTitles, noopCallAgentResultsPage, noopAgentRows,
 		func(context.Context, string, string) ([]historyTurn, []agentTitleRef, error) {
 			forbid("loadConversation")
 			return nil, nil, nil

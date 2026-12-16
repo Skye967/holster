@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"os/signal"
@@ -36,11 +37,11 @@ const (
 // stays well under a full lifetime.
 const clockLeeway = 5 * time.Second
 
-// Ceiling on a small, per-connection DB operation — the provisioning upsert
-// here, chat.go's conversation load/save, and webhooks.go's delete/email
-// update (a couple of statements each, still generous even to Supabase). A
-// var, not a const, so a test can shorten it without waiting the full two
-// seconds.
+// Ceiling on a small DB operation: the provisioning upsert here, chat.go's
+// conversation load/save, results.go's accountScope, providers.go's cache write
+// and webhooks.go's delete/email update (a few statements each, still generous
+// even to Supabase). A var, not a const, so a test can shorten it without
+// waiting the full two seconds.
 var provisionTimeout = 2 * time.Second
 
 type Claims struct {
@@ -144,6 +145,9 @@ type Handler struct {
 	guestLimiters *rateLimiters
 	// results.go's per-caller page rate limit — a field for the same reason.
 	pageLimiters *rateLimiters
+	// rows.go's and details.go's per-caller rate limits — the same.
+	rowLimiters     *rateLimiters
+	detailsLimiters *rateLimiters
 
 	// providers.go: the region catalog cache and the per-user
 	// subscription write, injected the same way as ensureUser/loadChatCtx
@@ -159,13 +163,16 @@ type Handler struct {
 
 	// watchlist.go: the caller's want_to_watch rows and the agent
 	// call that enriches them, injected the same way as loadVerdicts/
-	// callAgent above.
+	// callAgent above. details.go makes the same call for one title.
 	loadWatchlistItems func(ctx context.Context, userID string) ([]watchlistItem, error)
 	callAgentTitles    agentTitlesCaller
 
 	// results.go: one page of a search, from the agent — injected the same
 	// way as callAgentTitles above.
 	callAgentResultsPage agentResultsPageCaller
+
+	// rows.go: the agent's three browse-row calls — injected the same way.
+	agentRows agentRowsCallers
 
 	// conversations.go: one conversation's history (for seeding a
 	// WS connection when the browser names it) and paired turns (for GET
@@ -202,6 +209,7 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 	loadWatchlistItems func(ctx context.Context, userID string) ([]watchlistItem, error),
 	callAgentTitles agentTitlesCaller,
 	callAgentResultsPage agentResultsPageCaller,
+	agentRows agentRowsCallers,
 	loadConversation func(ctx context.Context, userID, conversationID string) ([]historyTurn, []agentTitleRef, error),
 	loadConversationTurns func(ctx context.Context, userID, conversationID string) ([]conversationTurn, bool, error),
 	saveMessages func(ctx context.Context, userID, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error),
@@ -249,10 +257,13 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 		return nil, errors.New("no watchlist loader configured")
 	}
 	if callAgentTitles == nil {
-		return nil, errors.New("no watchlist agent caller configured")
+		return nil, errors.New("no titles agent caller configured")
 	}
 	if callAgentResultsPage == nil {
 		return nil, errors.New("no results page agent caller configured")
+	}
+	if agentRows.list == nil || agentRows.cards == nil || agentRows.page == nil {
+		return nil, errors.New("no browse rows agent caller configured")
 	}
 	if loadConversation == nil {
 		return nil, errors.New("no conversation loader configured")
@@ -298,6 +309,8 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 		guestTurnCap:              defaultGuestTurnCap,
 		guestLimiters:             newRateLimiters(rootCtx, defaultGuestRateLimit, defaultGuestRateBurst, defaultLimiterIdleTTL, defaultLimiterSweepInterval),
 		pageLimiters:              newRateLimiters(rootCtx, defaultPageRateLimit, defaultPageRateBurst, defaultLimiterIdleTTL, defaultLimiterSweepInterval),
+		rowLimiters:               newRateLimiters(rootCtx, defaultRowRateLimit, defaultRowRateBurst, defaultLimiterIdleTTL, defaultLimiterSweepInterval),
+		detailsLimiters:           newRateLimiters(rootCtx, defaultDetailsRateLimit, defaultDetailsRateBurst, defaultLimiterIdleTTL, defaultLimiterSweepInterval),
 		originPatterns:            origins,
 		rootCtx:                   rootCtx,
 		loadProviders:             loadProviders,
@@ -307,6 +320,7 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 		loadWatchlistItems:        loadWatchlistItems,
 		callAgentTitles:           callAgentTitles,
 		callAgentResultsPage:      callAgentResultsPage,
+		agentRows:                 agentRows,
 		loadConversation:          loadConversation,
 		loadConversationTurns:     loadConversationTurns,
 		saveMessages:              saveMessages,
@@ -532,6 +546,26 @@ func (h *Handler) corsMiddleware(allowMethods string, next http.Handler) http.Ha
 	})
 }
 
+// requireJSON answers 415 to a POST whose body is not declared as JSON. It wraps
+// the /guest/ mux because nothing else there makes a cross-site browser request
+// preflight: an /api/ route's Bearer header does that for it. application/json
+// is not a CORS-safelisted type, so another site's page must preflight first,
+// and corsMiddleware answers a foreign origin's preflight with no Allow-Origin,
+// so the POST is never sent. Without it, any site could spend a guest route's
+// TMDB budget from its visitors' browsers, each visitor with a fresh limiter
+// bucket.
+func requireJSON(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mediaType != "application/json" {
+				writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "unsupported media type"})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func correlationID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := uuid.New().String()
@@ -644,9 +678,13 @@ func routeMux(routes map[string]http.HandlerFunc) (*http.ServeMux, string) {
 // route and does live on api.
 //
 // /guest/ is the browser-facing public surface (chat.go's "Guests"): CORS
-// like /api/, no auth, and nothing on it may touch a user-scoped table. A
-// route guarded by a per-caller limiter must refuse what a cross-site page
-// can send without a preflight (guestResultsPage's Content-Type check).
+// like /api/, no auth, and nothing on it may touch a user-scoped table.
+// requireJSON makes every POST on it need a preflight. A GET can be sent
+// cross-site without one, so a guest GET must not spend TMDB requests per
+// call: /guest/providers goes through loadProviders' cache and single flight,
+// and /guest/rows makes no TMDB call, so the worst another site can do there is
+// use up the rows bucket of its visitor's address, shared by every guest behind
+// it.
 func (h *Handler) routes() http.Handler {
 	api, apiMethods := routeMux(map[string]http.HandlerFunc{
 		"GET /api/example":                          h.example,
@@ -660,13 +698,21 @@ func (h *Handler) routes() http.Handler {
 		"DELETE /api/verdicts/{mediaType}/{tmdbID}": h.setVerdict,
 		"GET /api/watchlist":                        h.watchlist,
 		"POST /api/results/page":                    h.resultsPage,
+		"GET /api/rows":                             h.rows,
+		"POST /api/rows/cards":                      h.rowCards,
+		"POST /api/rows/page":                       h.rowPage,
+		"POST /api/titles/details":                  h.titleDetails,
 		"GET /api/chat/history/{conversationID}":    h.chatHistory,
 		"GET /api/conversations":                    h.conversations,
 		"DELETE /api/conversations/{id}":            h.deleteConversationHandler,
 	})
 	guest, guestMethods := routeMux(map[string]http.HandlerFunc{
-		"GET /guest/providers":     h.guestProviders,
-		"POST /guest/results/page": h.guestResultsPage,
+		"GET /guest/providers":       h.guestProviders,
+		"POST /guest/results/page":   h.guestResultsPage,
+		"GET /guest/rows":            h.guestRows,
+		"POST /guest/rows/cards":     h.guestRowCards,
+		"POST /guest/rows/page":      h.guestRowPage,
+		"POST /guest/titles/details": h.guestTitleDetails,
 	})
 
 	root := http.NewServeMux()
@@ -677,7 +723,7 @@ func (h *Handler) routes() http.Handler {
 	// browser-originated, so it needs no CORS headers either.
 	root.HandleFunc("POST /webhooks/clerk", h.clerkWebhook)
 	root.Handle("/api/", h.corsMiddleware(apiMethods, h.authMiddleware(api)))
-	root.Handle("/guest/", h.corsMiddleware(guestMethods, guest))
+	root.Handle("/guest/", h.corsMiddleware(guestMethods, requireJSON(guest)))
 
 	return correlationID(root)
 }
@@ -812,6 +858,7 @@ func main() {
 		loadVerdicts(db), saveVerdict(db),
 		loadWatchlistItems(db), newAgentTitlesCaller(agentClient, agentURL),
 		newAgentResultsPageCaller(agentClient, agentURL),
+		newAgentRowsCallers(agentClient, agentURL),
 		loadConversation(db), loadConversationTurns(db), saveMessages(db),
 		loadConversationSummaries(db), deleteConversation(db),
 		webhookSecret, deleteUser(db), updateUserEmail(db))
