@@ -35,11 +35,12 @@ from holster_catalog.catalog_tool import (
 from holster_catalog.tmdb import TMDBClient
 
 
-def raw_movie(tmdb_id: int) -> dict[str, Any]:
+def raw_movie(tmdb_id: int, *, poster: bool = False) -> dict[str, Any]:
     """discover()/search_titles()'s list shape — genre_ids flat, unlike
     raw_movie_full's genre objects. For fixtures that need several distinct
-    discover() rows; MOVIE_A below is spelled out separately on purpose."""
-    return {
+    discover() rows; MOVIE_A below is spelled out separately on purpose.
+    ``poster`` adds a poster_path, which a browse row needs to show a title."""
+    movie = {
         "id": tmdb_id,
         "title": f"Title {tmdb_id}",
         "release_date": "2020-01-01",
@@ -48,6 +49,9 @@ def raw_movie(tmdb_id: int) -> dict[str, Any]:
         "vote_count": 500,
         "genre_ids": [],
     }
+    if poster:
+        movie["poster_path"] = f"/{tmdb_id}.jpg"
+    return movie
 
 
 def raw_named(

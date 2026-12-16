@@ -176,6 +176,65 @@ def test_the_default_sort_sends_no_vote_floor() -> None:
     assert "vote_count.gte" not in fake.params_for("/discover/movie")
 
 
+def test_a_vote_minimum_replaces_the_sorts_floor() -> None:
+    fake = FakeTMDB()
+    client = fake.client()
+    run(
+        client.discover_page(
+            media_type="movie",
+            watch_region="US",
+            sort_by="vote_average.desc",
+            min_vote_count=1000,
+        )
+    )
+    run(client.discover_page(media_type="tv", watch_region="US", min_vote_count=0))
+    assert fake.params_for("/discover/movie")["vote_count.gte"] == "1000"
+    assert fake.params_for("/discover/tv")["vote_count.gte"] == "0"
+
+
+def test_keyword_ids_are_sent_with_no_lookup() -> None:
+    fake = FakeTMDB()
+    run(
+        fake.client().discover_page(
+            media_type="movie", watch_region="US", keyword_ids=[207317, 5570]
+        )
+    )
+    assert fake.params_for("/discover/movie")["with_keywords"] == "207317|5570"
+    assert fake.count("/search/keyword") == 0
+
+
+def test_keywords_and_keyword_ids_cannot_both_be_passed() -> None:
+    with pytest.raises(ValueError, match="keyword_ids"):
+        run(
+            FakeTMDB()
+            .client()
+            .discover_page(
+                media_type="movie",
+                watch_region="US",
+                keywords=["heist"],
+                keyword_ids=[207317],
+            )
+        )
+
+
+def test_a_keyword_id_that_is_not_positive_is_rejected() -> None:
+    with pytest.raises(ValueError, match="keyword_ids"):
+        run(
+            FakeTMDB()
+            .client()
+            .discover_page(media_type="movie", watch_region="US", keyword_ids=[0])
+        )
+
+
+def test_a_negative_vote_minimum_is_rejected() -> None:
+    with pytest.raises(ValueError, match="min_vote_count"):
+        run(
+            FakeTMDB()
+            .client()
+            .discover_page(media_type="movie", watch_region="US", min_vote_count=-1)
+        )
+
+
 def test_watch_region_is_required() -> None:
     with pytest.raises(TypeError):
         run(FakeTMDB().client().discover(media_type="movie"))  # type: ignore[call-arg]
@@ -923,11 +982,19 @@ def test_discover_page_carries_tmdbs_totals() -> None:
     assert fake.params_for("/discover/movie")["page"] == "500"
 
 
-def test_discover_page_without_totals_reads_zero() -> None:
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"results": []},
+        {"results": None, "total_pages": None, "total_results": None},
+    ],
+)
+def test_discover_page_without_totals_reads_zero(body: dict[str, Any]) -> None:
     fake = FakeTMDB()
-    fake.ok("/discover/movie", {"results": []})
+    fake.ok("/discover/movie", body)
 
     found = run(fake.client().discover_page(media_type="movie", watch_region="US"))
 
+    assert found["results"] == []
     assert found["total_pages"] == 0
     assert found["total_results"] == 0

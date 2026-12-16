@@ -89,7 +89,7 @@ here otherwise.
 and `chat.py` at its root, run and never built; the catalog core is the
 [`holster-catalog`](packages/holster-catalog/README.md) library under `packages/`, which
 `uv sync` installs as an editable dependency and the image installs as a package. This
-file's `tmdb.py`, `catalog_tool.py`, `graph.py` and `turn.py` are in its
+file's `tmdb.py`, `catalog_tool.py`, `graph.py`, `turn.py` and `rows.py` are in its
 `src/holster_catalog/`.
 
 The library imports no model provider: `main.py` builds two chat models with
@@ -105,13 +105,14 @@ which changes are a release.
 `tmdb.py` wraps the catalog API: title search, `discover` (filter by streaming
 service, region, runtime, year, genre, cast, crew, keywords), and per-title
 streaming availability. Callers pass names — "Tilda Swinton", "heist" — and
-the client resolves them to TMDB IDs and caches the mapping. Results are ordered by
+the client resolves them to TMDB IDs and caches the mapping; a browse row (`rows.py`)
+passes its keyword as an ID written in code. Results are ordered by
 `vote_count` — most watched — by default, by rating when the user asks for the best,
 or newest first when they ask for the newest (`newest`, which `discover` translates to
 the release date for a movie and the premiere date for a show);
 TMDB's own `popularity` is deliberately not offered, being a rolling trend metric that
 ranked a 4.0-rated title above The Dark Knight. `discover`'s `vote_count` floor follows
-the sort and no caller can set it. The default sort carries none: it already orders by
+the sort, and only a browse row (`rows.py`) sets its own. The default sort carries none: it already orders by
 vote count, so a low-vote title reaches the tail rather than the top. The rating sort
 carries `MIN_VOTE_COUNT_TOP_RATED` (50 votes for a movie, 100 for a show), without which
 a handful of perfect scores would lead it, and `newest` carries `MIN_VOTE_COUNT_NEWEST` (10), which keeps last

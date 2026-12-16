@@ -2,7 +2,8 @@
 
 Turns a message plus the caller's streaming subscriptions into TMDB catalog
 queries and an answer. This module is the HTTP surface — POST /chat, GET
-/providers, POST /titles, POST /results/page and /health — plus structured
+/providers, POST /titles, POST /results/page, GET /rows, POST /rows/cards, POST
+/rows/page and /health — plus structured
 logging and correlation-ID propagation; the pipeline itself lives in
 holster_catalog and chat.py.
 """
@@ -30,12 +31,20 @@ from holster_catalog import (
     CatalogGraph,
     RegionProvider,
     ResultsPageRequest,
+    RowCards,
+    RowCardsRequest,
+    RowEntry,
+    RowPage,
+    RowPageRequest,
     TitlesRequest,
     TMDBClient,
     build_turn,
     enrich_watchlist,
     google_composer,
     results_page,
+    row_cards,
+    row_list,
+    row_page,
 )
 
 # Lower-case because the ASGI server lower-cases header names in scope, so the
@@ -277,6 +286,48 @@ async def results_page_route(
         watch_region=req.watch_region,
         watch_providers=req.watch_providers,
         today=date.today(),
+    )
+
+
+@app.get("/rows")
+async def rows() -> list[RowEntry]:
+    """The browse page's rows for today, in order: each one's id and heading.
+    No TMDB call. Internal only, like the routes above.
+    """
+    return row_list(datetime.now(UTC))
+
+
+@app.post("/rows/cards")
+async def row_cards_route(
+    req: RowCardsRequest, tmdb_client: TMDBClient = Depends(get_tmdb_client)
+) -> RowCards:
+    """One row's cards for today. The body names a row by id and carries no
+    search, so an id outside the library's table is a 422 from the request
+    model. No LLM call. An unreachable TMDB surfaces as a plain 500.
+    """
+    return await row_cards(
+        tmdb_client,
+        row_id=req.row_id,
+        watch_region=req.watch_region,
+        watch_providers=req.watch_providers,
+        now=datetime.now(UTC),
+    )
+
+
+@app.post("/rows/page")
+async def row_page_route(
+    req: RowPageRequest, tmdb_client: TMDBClient = Depends(get_tmdb_client)
+) -> RowPage:
+    """One page of a row's whole list, in the row's own order — "See all".
+    The same body rule and failures as /rows/cards.
+    """
+    return await row_page(
+        tmdb_client,
+        row_id=req.row_id,
+        page=req.page,
+        watch_region=req.watch_region,
+        watch_providers=req.watch_providers,
+        now=datetime.now(UTC),
     )
 
 

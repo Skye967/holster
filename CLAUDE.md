@@ -89,8 +89,11 @@ messages. Assume it will be manipulated, and keep that survivable.
 
 ## Scope
 
-Two features: picking streaming services, and one chat. Resist additions.
+Three features: picking streaming services, one chat, and a browse page of fixed rows.
+Resist additions.
 
+- **A browse row is a search written in code.** The browser sends a row id and a page
+  number, never a search.
 - **No service picker in the chat.** Choosing what to reach for is the agent's job.
 - **Streaming services are a preference, not a connection.** Users tick what they
   subscribe to; those rows hold no secret.

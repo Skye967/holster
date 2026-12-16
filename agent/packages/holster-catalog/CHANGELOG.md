@@ -5,6 +5,25 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.8.0 - 2026-12-16
+
+### Added
+
+- `holster_catalog.rows`, the browse page's rows: a fixed table of searches, each named
+  by an id. `row_list()` is the page's rows for the day, `row_cards()` a row's cards
+  (shuffled once a day for a genre, decade or keyword row) and `row_page()` one page of
+  a row's whole list. `browse_day()` is the day they go by, which changes at 10:00 UTC.
+  With them come the request models `RowCardsRequest` and `RowPageRequest` and the
+  return types `RowEntry`, `RowCards` and `RowPage`.
+- `TMDBClient.discover_page()` takes `min_vote_count`, which replaces the sort's own
+  vote floor, and `keyword_ids`, TMDB keyword IDs sent without a name lookup. Only a
+  row sets them: `discover()`, `SearchArgs` and `ResultsPageRequest` take neither.
+
+### Fixed
+
+- `TMDBClient.discover_page()` reads a `null` `results`, `total_pages` or
+  `total_results` from TMDB as empty or 0, where a `null` `results` raised `TypeError`.
+
 ## 0.7.1 - 2026-12-08
 
 ### Fixed
