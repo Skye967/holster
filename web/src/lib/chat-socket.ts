@@ -49,7 +49,7 @@ export interface AgentPick {
   // drops it); the card falls back to plain text either way.
   watch_link: string | null
   blurb: string
-  // True only for a watchlist row whose TMDB lookup failed
+  // True only for a watchlist row or a title's details whose TMDB lookup failed
   // or the id no longer resolves — every other field is then a zero value,
   // not real data. Absent (falsy) on every /chat pick.
   unavailable?: boolean

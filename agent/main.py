@@ -262,9 +262,10 @@ async def titles(
     req: TitlesRequest, tmdb_client: TMDBClient = Depends(get_tmdb_client)
 ) -> list[dict[str, Any]]:
     """Batched enrichment for already-known tmdb_ids — the watchlist's read
-    path. No LLM call: the ids are already known, so
-    there's nothing to interpret or rank, only TMDB lookups re-run fresh on
-    every call. Internal only, like /chat and /providers.
+    path, and one title's details for the browse page. No LLM call: the ids
+    are already known, so there's nothing to interpret or rank, only TMDB
+    lookups re-run fresh on every call. Internal only, like /chat and
+    /providers.
     """
     return await enrich_watchlist(
         tmdb_client,
