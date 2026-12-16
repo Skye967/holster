@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from chat import _wire
-from holster_catalog import Intent, build_turn
+from holster_catalog import Intent, RowCache, build_turn
 from holster_catalog.testing import (
     MOVIE_A,
     FakeTMDB,
@@ -25,6 +25,7 @@ from main import (
     app,
     asgi_app,
     get_agent,
+    get_row_cache,
     get_tmdb_client,
     lifespan,
 )
@@ -73,7 +74,11 @@ def test_correlation_id_survives_server_error() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _clear_overrides() -> Iterator[None]:
+def _overrides() -> Iterator[None]:
+    """Each test gets its own RowCache, one for all its requests, as lifespan()
+    gives the process. The other overrides are the test's to set."""
+    row_cache = RowCache()
+    app.dependency_overrides[get_row_cache] = lambda: row_cache
     yield
     app.dependency_overrides.clear()
 
@@ -297,6 +302,23 @@ def test_row_cards_returns_slim_cards() -> None:
     assert body["heading"] == "Comedy movies"
     assert body["total_results"] == 2
     assert sorted(c["tmdb_id"] for c in body["cards"]) == [1, 2]
+
+
+def test_a_second_request_for_a_row_makes_no_tmdb_request() -> None:
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.pages(
+        "/discover/movie", _poster_page(1, 2, total_pages=1, total_results=2)
+    )
+    app.dependency_overrides[get_tmdb_client] = fake_tmdb.client
+    body = {"row_id": "comedy-movies", "watch_region": "US", "watch_providers": [8, 9]}
+
+    first = client.post("/rows/cards", json=body)
+    second = client.post("/rows/cards", json={**body, "watch_providers": [9, 8]})
+    see_all = client.post("/rows/page", json={**body, "page": 1})
+
+    assert first.json() == second.json()
+    assert [c["tmdb_id"] for c in see_all.json()["cards"]] == [1, 2]
+    assert fake_tmdb.count("/discover/movie") == 1
 
 
 def test_row_page_returns_one_page() -> None:

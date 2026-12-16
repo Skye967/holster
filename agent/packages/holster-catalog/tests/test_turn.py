@@ -1001,6 +1001,7 @@ def test_all_is_the_public_api() -> None:
         "RelaxedConstraint",
         "Results",
         "ResultsPageRequest",
+        "RowCache",
         "RowCards",
         "RowCardsRequest",
         "RowEntry",

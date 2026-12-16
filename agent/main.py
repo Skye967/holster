@@ -31,6 +31,7 @@ from holster_catalog import (
     CatalogGraph,
     RegionProvider,
     ResultsPageRequest,
+    RowCache,
     RowCards,
     RowCardsRequest,
     RowEntry,
@@ -165,6 +166,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # than the first /chat request.
     _require_env("GOOGLE_API_KEY")
     app.state.tmdb_client = TMDBClient(_require_env("TMDB_API_KEY"))
+    app.state.row_cache = RowCache()
     # `or`, not getenv's own default: docker-compose's ${GOOGLE_MODEL}
     # substitutes an empty string when unset in .env, not an absent key, so
     # getenv's default would never fire under compose.
@@ -195,12 +197,16 @@ asgi_app = CorrelationIdMiddleware(app)
 
 
 # Plain functions, not a class: request.app.state is the one instance-per-process
-# TMDBClient and the graph built in lifespan() above. Depends()
+# TMDBClient, the RowCache and the graph built in lifespan() above. Depends()
 # (rather than reading request.app.state directly in the route) is what lets
 # tests swap in fakes via app.dependency_overrides, the same seam TMDBClient's
 # transport= and the graph's Composer callable already use.
 def get_tmdb_client(request: Request) -> TMDBClient:
     return cast(TMDBClient, request.app.state.tmdb_client)
+
+
+def get_row_cache(request: Request) -> RowCache:
+    return cast(RowCache, request.app.state.row_cache)
 
 
 def get_agent(request: Request) -> CatalogGraph:
@@ -299,14 +305,18 @@ async def rows() -> list[RowEntry]:
 
 @app.post("/rows/cards")
 async def row_cards_route(
-    req: RowCardsRequest, tmdb_client: TMDBClient = Depends(get_tmdb_client)
+    req: RowCardsRequest,
+    tmdb_client: TMDBClient = Depends(get_tmdb_client),
+    row_cache: RowCache = Depends(get_row_cache),
 ) -> RowCards:
     """One row's cards for today. The body names a row by id and carries no
     search, so an id outside the library's table is a 422 from the request
-    model. No LLM call. An unreachable TMDB surfaces as a plain 500.
+    model. No LLM call. A row in the RowCache makes no TMDB call; for one that
+    is not, an unreachable TMDB surfaces as a plain 500.
     """
     return await row_cards(
         tmdb_client,
+        cache=row_cache,
         row_id=req.row_id,
         watch_region=req.watch_region,
         watch_providers=req.watch_providers,
@@ -316,13 +326,17 @@ async def row_cards_route(
 
 @app.post("/rows/page")
 async def row_page_route(
-    req: RowPageRequest, tmdb_client: TMDBClient = Depends(get_tmdb_client)
+    req: RowPageRequest,
+    tmdb_client: TMDBClient = Depends(get_tmdb_client),
+    row_cache: RowCache = Depends(get_row_cache),
 ) -> RowPage:
     """One page of a row's whole list, in the row's own order — "See all".
-    The same body rule and failures as /rows/cards.
+    The same body rule as /rows/cards. A page in the RowCache makes no TMDB
+    call; for any other, an unreachable TMDB surfaces as a plain 500.
     """
     return await row_page(
         tmdb_client,
+        cache=row_cache,
         row_id=req.row_id,
         page=req.page,
         watch_region=req.watch_region,
@@ -334,4 +348,6 @@ async def row_page_route(
 if __name__ == "__main__":
     import uvicorn
 
+    # One worker, so one RowCache. A second would keep its own, fetch again rows
+    # the first already holds, and could show other cards for the same row.
     uvicorn.run(asgi_app, host="0.0.0.0", port=8000, log_config=logging_config())

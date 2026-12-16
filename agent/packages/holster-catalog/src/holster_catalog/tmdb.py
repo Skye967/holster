@@ -23,9 +23,11 @@ about:
   one URL that arrives whole rather than built here — a title's watch page —
   is dropped unless it is https.
 - **"Nothing matched" vs "something broke."** No results is an empty list, never
-  an exception. Only TMDB being unreachable or returning 429/5xx raises
-  (``TMDBUnavailable``), which the caller turns into "try again later" — never a
-  status code on screen.
+  an exception. TMDB being unreachable, returning 429/5xx or sending a body
+  that is not a JSON object raises ``TMDBUnavailable``, which the caller turns
+  into "try again later" — never a status code on screen. So does a
+  ``/discover`` answer with no ``results`` key, which is an error body sent
+  with a 200. On other paths such a body is not recognised as an outage.
 
 The client takes no URL, endpoint, or raw query from its caller — the
 invariant in ``../CLAUDE.md``. Every path is built here from a validated
@@ -193,8 +195,9 @@ class TMDBError(Exception):
 
 
 class TMDBUnavailable(TMDBError):
-    """TMDB was unreachable or returned 429/5xx. Transient: the caller surfaces
-    'try again later', never a status code."""
+    """TMDB was unreachable, returned 429/5xx, or sent a body that is not a JSON
+    object or, to discover_page(), has no "results" key. Transient: the caller
+    surfaces 'try again later', never a status code."""
 
 
 class Title(TypedDict):
@@ -260,12 +263,12 @@ class TitleDetails(TypedDict):
 _REGION_RE = re.compile(r"^[A-Z]{2}$")
 
 
-def _remember[K, V](cache: dict[K, V], key: K, value: V) -> None:
+def _remember[K, V](cache: dict[K, V], key: K, value: V, max_entries: int) -> None:
     """Store value under key as the most recently used entry, first dropping
-    the least recently used when cache is full. Dicts keep insertion order and
-    both this and _recall re-insert, so that is the first key."""
+    the least recently used when cache holds max_entries. Dicts keep insertion
+    order and both this and _recall re-insert, so that is the first key."""
     cache.pop(key, None)
-    if len(cache) >= CACHE_MAX_ENTRIES:
+    if len(cache) >= max_entries:
         cache.pop(next(iter(cache)))
     cache[key] = value
 
@@ -575,7 +578,7 @@ class TMDBClient:
         data = await self._get(f"/search/{kind}", {"query": name})
         results = data.get("results") or []
         resolved: int | None = results[0]["id"] if results else None
-        _remember(cache, key, resolved)
+        _remember(cache, key, resolved, CACHE_MAX_ENTRIES)
         if resolved is None:
             logger.warning("tmdb name unresolved, constraint dropped (%s)", kind)
         return resolved
@@ -824,7 +827,12 @@ class TMDBClient:
             _validate_year(release_year_lte)
             params[f"{date_field}.lte"] = f"{release_year_lte}-12-31"
 
-        data = await self._get(f"/discover/{media_type}", params)
+        path = f"/discover/{media_type}"
+        data = await self._get(path, params)
+        # No "results" key is an error body sent with a 200, not a search that
+        # matched nothing. A null one is a list TMDB left empty.
+        if "results" not in data:
+            raise TMDBUnavailable(f"TMDB returned no result list for {path}")
         return {
             "results": [_trim_title(r, media_type) for r in data.get("results") or []],
             "total_pages": data.get("total_pages") or 0,
@@ -900,7 +908,7 @@ class TMDBClient:
         # dict that _trim_details reads happily, yielding empty details that
         # this cache would then serve as truth.
         details = _trim_details(data, media_type) if data and "id" in data else None
-        _remember(self._title_details, key, details)
+        _remember(self._title_details, key, details, CACHE_MAX_ENTRIES)
         return details
 
     async def title_with_details(
@@ -933,7 +941,12 @@ class TMDBClient:
             return None
         title = _trim_title_from_full(data, media_type)
         details = _trim_details(data, media_type)
-        _remember(self._title_details, (media_type, int(tmdb_id)), details)
+        _remember(
+            self._title_details,
+            (media_type, int(tmdb_id)),
+            details,
+            CACHE_MAX_ENTRIES,
+        )
         return title, details
 
     async def watch_providers(

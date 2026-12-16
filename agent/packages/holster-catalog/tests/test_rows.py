@@ -18,6 +18,7 @@ from holster_catalog.rows import (
     PICK_ID,
     PICK_POOL,
     ROWS,
+    RowCache,
     RowCardsRequest,
     RowPageRequest,
     browse_day,
@@ -64,21 +65,33 @@ def full_pool() -> list[dict[str, Any]]:
     ]
 
 
+def cards_of(
+    fake: FakeTMDB,
+    row_id: str,
+    now: datetime = JUNE,
+    providers: list[int] | None = None,
+    cache: RowCache | None = None,
+    region: str = "US",
+) -> Coroutine[Any, Any, rows.RowCards]:
+    return row_cards(
+        fake.client(),
+        cache=cache or RowCache(),
+        row_id=row_id,
+        watch_region=region,
+        watch_providers=[8, 9] if providers is None else providers,
+        now=now,
+    )
+
+
 def cards(
     fake: FakeTMDB,
     row_id: str,
     now: datetime = JUNE,
     providers: list[int] | None = None,
+    cache: RowCache | None = None,
+    region: str = "US",
 ) -> rows.RowCards:
-    return run(
-        row_cards(
-            fake.client(),
-            row_id=row_id,
-            watch_region="US",
-            watch_providers=[8, 9] if providers is None else providers,
-            now=now,
-        )
-    )
+    return run(cards_of(fake, row_id, now, providers, cache, region))
 
 
 def ids(result: rows.RowCards | rows.RowPage) -> list[int]:
@@ -514,16 +527,22 @@ def test_the_pick_does_not_move_past_a_row_that_failed(
 
 
 def row_page_of(
-    fake: FakeTMDB, row_id: str, page_number: int, providers: list[int] | None = None
+    fake: FakeTMDB,
+    row_id: str,
+    page_number: int,
+    providers: list[int] | None = None,
+    cache: RowCache | None = None,
+    now: datetime = JUNE,
 ) -> rows.RowPage:
     return run(
         row_page(
             fake.client(),
+            cache=cache or RowCache(),
             row_id=row_id,
             page=page_number,
             watch_region="US",
-            watch_providers=[8] if providers is None else providers,
-            now=JUNE,
+            watch_providers=[8, 9] if providers is None else providers,
+            now=now,
         )
     )
 
@@ -572,6 +591,321 @@ def test_every_row_in_the_table_builds_a_search_tmdb_accepts() -> None:
 def test_a_rows_page_does_not_take_the_pick() -> None:
     with pytest.raises(ValueError, match="the pick has no row of its own"):
         row_page_of(FakeTMDB(), PICK_ID, 1)
+
+
+# --- the cache --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("row_id", "path", "requests"),
+    [
+        ("comedy-movies", "/discover/movie", rows.POOL_PAGES),
+        ("newest-shows", "/discover/tv", 1),
+    ],
+)
+def test_a_cached_row_makes_no_request(row_id: str, path: str, requests: int) -> None:
+    fake = FakeTMDB()
+    fake.pages(path, *full_pool())
+    cache = RowCache()
+
+    first = cards(fake, row_id, cache=cache)
+    second = cards(fake, row_id, cache=cache)
+
+    assert first == second
+    assert fake.count(path) == requests
+
+
+def test_the_pick_reads_the_cache() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1, 2, 3, 4, 5))
+    fake.pages("/discover/tv", page(*range(1, 7)))
+    cache = RowCache()
+    now, _ = pick_day("movie", "tv")
+
+    first = cards(fake, PICK_ID, now, cache=cache)
+    second = cards(fake, PICK_ID, now, cache=cache)
+
+    assert first == second
+    assert len(fake.requests) == 2
+
+
+def test_the_order_of_services_does_not_change_the_key() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1))
+    cache = RowCache()
+
+    cards(fake, "comedy-movies", providers=[9, 8], cache=cache)
+    cards(fake, "comedy-movies", providers=[8, 9], cache=cache)
+
+    assert fake.count("/discover/movie") == 1
+
+
+def test_another_row_region_or_list_of_services_is_a_miss() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1))
+    cache = RowCache()
+
+    cards(fake, "comedy-movies", cache=cache)
+    cards(fake, "action-movies", cache=cache)
+    cards(fake, "comedy-movies", region="GB", cache=cache)
+    cards(fake, "comedy-movies", providers=[8], cache=cache)
+
+    assert fake.count("/discover/movie") == 4
+
+
+def test_a_row_is_fetched_again_after_the_ttl() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+    cache = RowCache()
+
+    first = cards(fake, "comedy-movies", JUNE, cache=cache)
+    just_before = JUNE + rows.ROW_TTL - timedelta(seconds=1)
+    cards(fake, "comedy-movies", just_before, cache=cache)
+    assert fake.count("/discover/movie") == 5
+
+    # Counted from the fetch, not from the last read.
+    refetched = cards(fake, "comedy-movies", JUNE + rows.ROW_TTL, cache=cache)
+    assert fake.count("/discover/movie") == 10
+    # Still the same browse day, so the same shuffle.
+    assert refetched == first
+
+
+def test_a_new_browse_day_reshuffles_a_cached_row() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+    cache = RowCache()
+    before = datetime(2026, 6, 2, 9, 59, tzinfo=UTC)
+    after = datetime(2026, 6, 2, 10, 0, tzinfo=UTC)
+
+    first = cards(fake, "comedy-movies", before, cache=cache)
+    second = cards(fake, "comedy-movies", after, cache=cache)
+
+    assert ids(first) != ids(second)
+    assert fake.count("/discover/movie") == 5
+
+
+def test_a_new_browse_day_is_a_miss_for_a_row_with_a_window() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1))
+    cache = RowCache()
+    before = datetime(2026, 6, 2, 9, 59, tzinfo=UTC)
+    after = datetime(2026, 6, 2, 10, 0, tzinfo=UTC)
+
+    cards(fake, "popular-new-movies", before, cache=cache)
+    cards(fake, "popular-new-movies", after, cache=cache)
+
+    windows = [
+        p["primary_release_date.gte"] for p in fake.all_params_for("/discover/movie")
+    ]
+    assert windows == ["2026-03-02", "2026-03-03"]
+
+
+def test_a_full_cache_drops_the_least_recently_used_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rows, "ROW_CACHE_MAX_ENTRIES", 2)
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1))
+    cache = RowCache()
+
+    cards(fake, "comedy-movies", cache=cache)
+    cards(fake, "action-movies", cache=cache)
+    cards(fake, "comedy-movies", cache=cache)
+    cards(fake, "horror-movies", cache=cache)  # drops action-movies
+    assert fake.count("/discover/movie") == 3
+
+    cards(fake, "comedy-movies", cache=cache)
+    assert fake.count("/discover/movie") == 3
+    cards(fake, "action-movies", cache=cache)
+    assert fake.count("/discover/movie") == 4
+
+
+def test_concurrent_calls_for_a_cold_row_share_one_fetch() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+    cache = RowCache()
+
+    async def both() -> tuple[rows.RowCards, rows.RowCards]:
+        return await asyncio.gather(
+            cards_of(fake, "comedy-movies", cache=cache),
+            cards_of(fake, "comedy-movies", cache=cache),
+        )
+
+    first, second = run(both())
+
+    assert first == second
+    assert fake.count("/discover/movie") == 5
+
+
+def test_a_cancelled_caller_leaves_the_shared_fetch_running() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1))
+    cache = RowCache()
+
+    async def cancel_the_first() -> rows.RowCards:
+        first = asyncio.create_task(cards_of(fake, "comedy-movies", cache=cache))
+        second = asyncio.create_task(cards_of(fake, "comedy-movies", cache=cache))
+        while not cache._pending:
+            await asyncio.sleep(0)
+        first.cancel()
+        result = await second
+        assert first.cancelled()
+        return result
+
+    # The timeout ends the loop above if no fetch is ever pending.
+    assert ids(run(asyncio.wait_for(cancel_the_first(), timeout=2))) == [1]
+    assert fake.count("/discover/movie") == 1
+
+
+def test_a_failed_fetch_fails_every_caller_and_is_not_cached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
+    fake = FakeTMDB()
+    fake.queue(
+        "/discover/movie",
+        *[httpx2.Response(500) for _ in range(tmdb.MAX_RETRIES + 1)],
+        httpx2.Response(200, json=page(1)),
+    )
+    cache = RowCache()
+
+    async def both() -> list[rows.RowCards | BaseException]:
+        results = await asyncio.gather(
+            cards_of(fake, "comedy-movies", cache=cache),
+            cards_of(fake, "comedy-movies", cache=cache),
+            return_exceptions=True,
+        )
+        return list(results)
+
+    assert [type(r) for r in run(both())] == [TMDBUnavailable, TMDBUnavailable]
+    assert fake.count("/discover/movie") == tmdb.MAX_RETRIES + 1
+
+    assert ids(cards(fake, "comedy-movies", cache=cache)) == [1]
+
+
+@pytest.mark.parametrize(
+    ("pages", "shown", "requests"),
+    [
+        # The only title on page 2 has no poster.
+        (
+            [
+                page(*range(1, 21), total_results=21),
+                {"results": [raw_movie(21)], "total_pages": 2, "total_results": 21},
+            ],
+            PAGE_SIZE,
+            2,
+        ),
+        ([page()], 0, 1),
+    ],
+)
+def test_a_row_with_a_page_of_no_cards_is_cached(
+    pages: list[dict[str, Any]], shown: int, requests: int
+) -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *pages)
+    cache = RowCache()
+
+    for _ in range(2):
+        assert len(ids(cards(fake, "comedy-movies", cache=cache))) == shown
+
+    assert fake.count("/discover/movie") == requests
+
+
+@pytest.mark.parametrize("bad_page", [1, 3])
+def test_an_error_body_fails_the_row_and_is_not_cached(bad_page: int) -> None:
+    broken = full_pool()
+    broken[bad_page - 1] = {"success": False, "status_code": 11}
+    failing, healthy = FakeTMDB(), FakeTMDB()
+    failing.pages("/discover/movie", *broken)
+    healthy.pages("/discover/movie", *full_pool())
+    cache = RowCache()
+
+    with pytest.raises(TMDBUnavailable):
+        cards(failing, "comedy-movies", cache=cache)
+
+    assert len(ids(cards(healthy, "comedy-movies", cache=cache))) == PAGE_SIZE
+
+
+def test_an_expired_row_read_for_a_page_is_dropped_before_a_live_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rows, "ROW_CACHE_MAX_ENTRIES", 2)
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1))
+    cache = RowCache()
+    later = JUNE + rows.ROW_TTL
+
+    cards(fake, "comedy-movies", JUNE, cache=cache)
+    cards(fake, "action-movies", JUNE + timedelta(hours=3), cache=cache)
+    row_page_of(fake, "comedy-movies", 1, cache=cache, now=later)
+    cards(fake, "horror-movies", later, cache=cache)
+    assert fake.count("/discover/movie") == 4
+
+    cards(fake, "action-movies", later, cache=cache)
+    assert fake.count("/discover/movie") == 4
+
+
+@pytest.mark.parametrize("page_number", [0, -1])
+def test_a_cached_row_still_refuses_a_page_below_one(page_number: int) -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+    cache = RowCache()
+    cards(fake, "comedy-movies", cache=cache)
+
+    with pytest.raises(ValueError, match="page must be between"):
+        row_page_of(fake, "comedy-movies", page_number, cache=cache)
+
+
+def test_a_rows_page_inside_a_cached_pool_makes_no_request() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+    cache = RowCache()
+    cards(fake, "comedy-movies", cache=cache)
+
+    pages = [row_page_of(fake, "comedy-movies", n, cache=cache) for n in range(1, 6)]
+
+    assert fake.count("/discover/movie") == 5
+    # What TMDB would have answered, in its order.
+    assert pages == [row_page_of(fake, "comedy-movies", n) for n in range(1, 6)]
+    assert [i for p in pages for i in ids(p)] == list(range(1, 101))
+
+
+def test_a_cached_page_caps_total_pages() -> None:
+    fake = FakeTMDB()
+    fake.pages(
+        "/discover/movie",
+        *[page(i, total_results=18000) for i in range(1, 6)],
+    )
+    cache = RowCache()
+    cards(fake, "comedy-movies", cache=cache)
+
+    result = row_page_of(fake, "comedy-movies", 1, cache=cache)
+
+    assert result["total_pages"] == LAST_PAGE
+    assert fake.count("/discover/movie") == 5
+
+
+def test_a_rows_page_outside_the_pool_is_fetched_every_time() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool(), page(200, total_results=4000))
+    cache = RowCache()
+    cards(fake, "comedy-movies", cache=cache)
+
+    for _ in range(2):
+        assert ids(row_page_of(fake, "comedy-movies", 6, cache=cache)) == [200]
+
+    assert fake.count("/discover/movie") == 5 + 2
+
+
+def test_a_rows_page_is_not_kept_when_the_row_is_not_cached() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+    cache = RowCache()
+
+    row_page_of(fake, "comedy-movies", 1, cache=cache)
+    row_page_of(fake, "comedy-movies", 1, cache=cache)
+
+    assert fake.count("/discover/movie") == 2
 
 
 # --- no services, and ids nobody declared -----------------------------------

@@ -6,18 +6,24 @@ are not a caller's to set (``../CLAUDE.md``: "A browse row is a search written
 in code"). No model is involved.
 
 - **Slim cards.** A row returns only what the discover call already carries:
-  poster, title, year and rating. No per-title lookup, so a shuffled row
-  costs up to ``POOL_PAGES`` requests, and the pick up to ``PICK_TRIES`` rows'
-  worth, where a page of enriched picks costs about two per title. A title
-  with no poster is left out, since a card is its poster.
+  poster, title, year and rating. No per-title lookup, so a shuffled row that
+  is not cached costs up to ``POOL_PAGES`` requests, and the pick up to
+  ``PICK_TRIES`` rows' worth, where a page of enriched picks costs about two
+  per title. A title with no poster is left out, since a card is its poster.
 - **The browse day.** Every date here comes from ``browse_day()``: the
   shuffle's seed, the pick, a season and a release window.
-- **No row is cached.** Nothing fetched for one call is kept for the next.
+- **What a row fetched is cached, not what it showed.** ``RowCache`` keeps a
+  row's pages for ``ROW_TTL``, shared by every caller with the same region and
+  services. The shuffle runs on them afterwards, so a new browse day reorders
+  a shuffled row without fetching it again. A row with a release window is
+  fetched again, since the day is part of its search.
 """
 
 from __future__ import annotations
 
+import asyncio
 import random
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, TypedDict
@@ -32,6 +38,8 @@ from holster_catalog.tmdb import (
     MediaType,
     Title,
     TMDBClient,
+    _recall,
+    _remember,
     _validate_region,
     gather_all,
 )
@@ -63,6 +71,19 @@ POPULAR_NEW_DAYS = 91
 # the user's services, and at a few hundred votes a quarter of its first 20
 # were recent releases few people had rated.
 ACCLAIMED_MIN_VOTES = 1000
+
+# How long a fetched row is served before it is fetched again. This is the
+# library's only cache with a time limit: TMDBClient's person, keyword and
+# title-details caches never expire, and hold no list results. A row is a list,
+# and which titles a service carries changes.
+ROW_TTL = timedelta(hours=6)
+
+# The most rows a RowCache holds, least recently used dropped first. A guest
+# sends their own list of services, so without a bound the keys have no limit.
+# A full pool of 100 cards measures about 50 KB, so a full cache is at most about 50 MB;
+# a visit that loads the whole page uses about 17 entries, so that is the rows
+# of about 60 different lists of services.
+ROW_CACHE_MAX_ENTRIES = 1000
 
 
 @dataclass(frozen=True)
@@ -267,6 +288,87 @@ class RowPage(TypedDict):
     total_results: int
 
 
+@dataclass(frozen=True)
+class _Pool:
+    """What one fetch of a row returned: the cards of each TMDB page it read,
+    from page 1, in TMDB's order, and TMDB's totals for the whole search. A
+    cached pool answers many calls, so its pages are tuples, and an answer is a
+    new list built from them."""
+
+    pages: tuple[tuple[RowCard, ...], ...]
+    total_pages: int
+    total_results: int
+
+
+# Row id, region, sorted services, and the browse day for a row with a window.
+type _PoolKey = tuple[str, str, tuple[int, ...], date | None]
+
+
+def _pool_key(
+    row: Row, day: date, watch_region: str, watch_providers: list[int]
+) -> _PoolKey:
+    """Services are sorted because TMDB matches any of them, whatever their
+    order. The day is part of the key only where it is part of the search."""
+    return (
+        row.id,
+        watch_region,
+        tuple(sorted(set(watch_providers))),
+        None if row.recent_days is None else day,
+    )
+
+
+class RowCache:
+    """What rows fetched, each served for ROW_TTL, up to ROW_CACHE_MAX_ENTRIES
+    of them. One instance per process, like TMDBClient, passed to row_cards()
+    and row_page(). An entry's age is read from the ``now`` those two take. An
+    expired one holds its memory until it is read again or is the least
+    recently used of a full cache.
+
+    The cards those two return are the cached ones, not copies. Changing one
+    changes it for every caller the entry answers."""
+
+    def __init__(self) -> None:
+        self._pools: dict[_PoolKey, tuple[datetime, _Pool]] = {}
+        # Fetches still running, so that callers of a cold key share one.
+        self._pending: dict[_PoolKey, asyncio.Task[_Pool]] = {}
+
+    def peek(self, key: _PoolKey, now: datetime) -> _Pool | None:
+        """The key's pool if it is cached, without fetching one. An expired
+        pool is dropped here rather than left as the most recently used."""
+        if key not in self._pools:
+            return None
+        fetched_at, pool = _recall(self._pools, key)
+        if now - fetched_at >= ROW_TTL:
+            del self._pools[key]
+            return None
+        return pool
+
+    async def get(
+        self, key: _PoolKey, now: datetime, fetch: Callable[[], Awaitable[_Pool]]
+    ) -> _Pool:
+        """The key's pool, from ``fetch`` when it is not cached. A fetch that
+        raises is not cached, and raises for every caller waiting on it."""
+        if (pool := self.peek(key, now)) is not None:
+            return pool
+        task = self._pending.get(key)
+        if task is None:
+            task = asyncio.create_task(self._fill(key, now, fetch))
+            self._pending[key] = task
+        # Cancelling a caller that awaits a task cancels the task, and with it
+        # the other callers' fetch. shield() stops that.
+        return await asyncio.shield(task)
+
+    async def _fill(
+        self, key: _PoolKey, now: datetime, fetch: Callable[[], Awaitable[_Pool]]
+    ) -> _Pool:
+        try:
+            pool = await fetch()
+        finally:
+            del self._pending[key]
+        _remember(self._pools, key, (now, pool), ROW_CACHE_MAX_ENTRIES)
+        return pool
+
+
 def _row(row_id: str) -> Row:
     if row_id == PICK_ID:
         raise ValueError("the pick has no row of its own; use the id its cards carry")
@@ -374,60 +476,76 @@ async def _discover(
 
 
 def _slim(titles: list[Title]) -> list[RowCard]:
-    """Cards for the titles that have a poster, each title once: a pool's
-    pages are separate requests, so a title whose place changes between them
-    can be on two."""
-    cards: dict[int, RowCard] = {}
-    for title in titles:
-        if title["poster_url"] is None:
-            continue
-        cards.setdefault(
-            title["tmdb_id"],
-            RowCard(
-                tmdb_id=title["tmdb_id"],
-                media_type=title["media_type"],
-                title=title["title"],
-                year=title["year"],
-                poster_url=title["poster_url"],
-                vote_average=title["vote_average"],
-            ),
+    """Cards for the titles that have a poster."""
+    return [
+        RowCard(
+            tmdb_id=title["tmdb_id"],
+            media_type=title["media_type"],
+            title=title["title"],
+            year=title["year"],
+            poster_url=title["poster_url"],
+            vote_average=title["vote_average"],
         )
-    return list(cards.values())
+        for title in titles
+        if title["poster_url"] is not None
+    ]
 
 
-async def _cards(
+async def _fetch_pool(
     client: TMDBClient,
     row: Row,
     day: date,
     watch_region: str,
     watch_providers: list[int],
-) -> tuple[list[RowCard], int]:
-    """A row's cards for the day, and TMDB's count for its whole search.
+) -> _Pool:
+    """A shuffled row's first POOL_PAGES pages, or a fixed-order row's page 1.
 
-    A shuffled row reads its first POOL_PAGES pages, shuffles them and keeps
-    PAGE_SIZE. Page 1 is read alone because it carries total_pages; the rest
-    of the pool is then read together, so no page past the last is asked for.
-    A row of more than one page pays for that with a second round trip.
-
-    The shuffle is seeded on the browse day and the row id, so two callers
-    with the same region and services get the same cards for as long as TMDB
-    returns the same pool. A page that fails fails the row: a pool short of a
-    page would shuffle into cards other callers with the same services do not
-    get."""
+    Page 1 is read alone because it carries total_pages; the rest of the pool
+    is then read together, so no page past the last is asked for. A shuffled
+    row of more than one page pays for that with a second round trip. A page
+    that fails fails the pool: one short of a page would shuffle into
+    different cards."""
     first = await _discover(client, row, day, watch_region, watch_providers, 1)
-    titles = first["results"]
-    if not row.shuffled:
-        return _slim(titles), first["total_results"]
+    last = min(POOL_PAGES, first["total_pages"]) if row.shuffled else 1
     rest = await gather_all(
         *(
             _discover(client, row, day, watch_region, watch_providers, page)
-            for page in range(2, min(POOL_PAGES, first["total_pages"]) + 1)
+            for page in range(2, last + 1)
         )
     )
-    titles = [*titles, *(t for found in rest for t in found["results"])]
-    cards = _slim(titles)
-    random.Random(f"{day.isoformat()}:{row.id}").shuffle(cards)
-    return cards[:PAGE_SIZE], first["total_results"]
+    return _Pool(
+        pages=tuple(tuple(_slim(found["results"])) for found in [first, *rest]),
+        total_pages=first["total_pages"],
+        total_results=first["total_results"],
+    )
+
+
+async def _cards(
+    client: TMDBClient,
+    cache: RowCache,
+    row: Row,
+    now: datetime,
+    watch_region: str,
+    watch_providers: list[int],
+) -> tuple[list[RowCard], int]:
+    """A row's cards for the browse day at ``now``, and TMDB's count for its
+    whole search.
+
+    The shuffle is seeded on the browse day and the row id, so two callers
+    with the same region and services get the same cards, and fetching the
+    pool again changes them only if TMDB's answer changed."""
+    day = browse_day(now)
+    pool = await cache.get(
+        _pool_key(row, day, watch_region, watch_providers),
+        now,
+        lambda: _fetch_pool(client, row, day, watch_region, watch_providers),
+    )
+    # By id, so each title is shown once: a pool's pages are separate requests,
+    # and a title whose place changes between them can be on two.
+    cards = list({c["tmdb_id"]: c for page in pool.pages for c in page}.values())
+    if row.shuffled:
+        random.Random(f"{day.isoformat()}:{row.id}").shuffle(cards)
+    return cards[:PAGE_SIZE], pool.total_results
 
 
 def _pick_tries(day: date) -> list[Row]:
@@ -453,14 +571,16 @@ def _pick_tries(day: date) -> list[Row]:
 async def row_cards(
     client: TMDBClient,
     *,
+    cache: RowCache,
     row_id: str,
     watch_region: str,
     watch_providers: list[int],
     now: datetime,
 ) -> RowCards:
     """A row's cards for the browse day at ``now``: up to PAGE_SIZE, shuffled
-    if the row is. A row out of season still answers; row_list() is what
-    leaves it off the page.
+    if the row is. They come from ``cache`` when it holds the row, and what is
+    fetched goes into it. A row out of season still answers; row_list() is
+    what leaves it off the page.
 
     PICK_ID answers with one of PICK_POOL instead. The browse day picks
     PICK_TRIES pool rows to try, the same for every caller (_pick_tries), and
@@ -468,10 +588,10 @@ async def row_cards(
     services is returned under its own id, headed "Today's pick: <heading>".
     If none has, the pick comes back empty under PICK_ID. The rows are tried
     one after another, not together: most days the first row has enough, and
-    trying them together would spend PICK_TRIES rows' requests on every call.
-    The worst day costs PICK_TRIES rows' in sequence, and nothing here puts a
-    deadline over that: each request has only tmdb's own timeout and retries,
-    as in results_page().
+    trying them together would spend PICK_TRIES rows' requests where one's do.
+    The worst day costs PICK_TRIES rows' in sequence when none is cached, and
+    nothing here puts a deadline over that: each request has only tmdb's own
+    timeout and retries, as in results_page().
 
     No providers is an empty row rather than discover_page()'s ValueError, as
     in results_page(). An unknown row id raises ValueError. A TMDB failure
@@ -485,14 +605,17 @@ async def row_cards(
     )
     if not watch_providers:
         return empty
-    day = browse_day(now)
     if row is not None:
-        cards, total = await _cards(client, row, day, watch_region, watch_providers)
+        cards, total = await _cards(
+            client, cache, row, now, watch_region, watch_providers
+        )
         return RowCards(
             id=row.id, heading=row.heading, cards=cards, total_results=total
         )
-    for tried in _pick_tries(day):
-        cards, total = await _cards(client, tried, day, watch_region, watch_providers)
+    for tried in _pick_tries(browse_day(now)):
+        cards, total = await _cards(
+            client, cache, tried, now, watch_region, watch_providers
+        )
         if len(cards) >= MIN_ROW_CARDS:
             return RowCards(
                 id=tried.id,
@@ -506,6 +629,7 @@ async def row_cards(
 async def row_page(
     client: TMDBClient,
     *,
+    cache: RowCache,
     row_id: str,
     page: int,
     watch_region: str,
@@ -517,17 +641,28 @@ async def row_page(
     no poster; total_results is TMDB's count and includes those. total_pages
     stops at LAST_PAGE, the last page that can be asked for.
 
+    A page row_cards() already fetched into ``cache`` is answered from there.
+    Any other is fetched and not kept. So a cached page can be up to ROW_TTL
+    older than the fetched one after it, and a title whose place changed in
+    between can be on both or on neither.
+
     ``row_id`` is a row's own, not PICK_ID. No providers is an empty page. An
     unknown row id raises ValueError, and a TMDB failure raises."""
     row = _row(row_id)
     if not watch_providers:
         return RowPage(cards=[], page=page, total_pages=0, total_results=0)
-    found = await _discover(
-        client, row, browse_day(now), watch_region, watch_providers, page
-    )
+    day = browse_day(now)
+    pool = cache.peek(_pool_key(row, day, watch_region, watch_providers), now)
+    if pool is not None and 1 <= page <= len(pool.pages):
+        cards = list(pool.pages[page - 1])
+        total_pages, total_results = pool.total_pages, pool.total_results
+    else:
+        found = await _discover(client, row, day, watch_region, watch_providers, page)
+        cards = _slim(found["results"])
+        total_pages, total_results = found["total_pages"], found["total_results"]
     return RowPage(
-        cards=_slim(found["results"]),
+        cards=cards,
         page=page,
-        total_pages=min(found["total_pages"], LAST_PAGE),
-        total_results=found["total_results"],
+        total_pages=min(total_pages, LAST_PAGE),
+        total_results=total_results,
     )

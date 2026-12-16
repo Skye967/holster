@@ -967,6 +967,14 @@ def test_naming_two_people_still_means_both_of_them() -> None:
     assert fake.params_for("/discover/movie")["with_cast"] == "31,32"
 
 
+def test_discover_page_raises_on_an_error_body_in_a_200() -> None:
+    fake = FakeTMDB()
+    fake.ok("/discover/movie", {"success": False, "status_code": 11})
+
+    with pytest.raises(TMDBUnavailable, match="no result list"):
+        run(fake.client().discover_page(media_type="movie", watch_region="US"))
+
+
 def test_discover_page_carries_tmdbs_totals() -> None:
     fake = FakeTMDB()
     fake.ok(
