@@ -3,6 +3,7 @@
 import { useAuth } from "@clerk/nextjs"
 import { Search } from "lucide-react"
 import Image from "next/image"
+import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { Input } from "@/components/ui/input"
@@ -77,6 +78,7 @@ export function StreamingPicker({
   guestProviders: number[] | null
 }) {
   const { getToken, isLoaded } = useAuth()
+  const router = useRouter()
   const guest = guestProviders !== null
   // Read once, when the catalog lands, to seed each row's switch. A ref rather
   // than the prop directly because setGuestProvider revalidates this layout on
@@ -180,6 +182,10 @@ export function StreamingPicker({
           if (!result.ok) throw new GuestWriteError(result.reason)
         } else {
           await setSubscription(getToken, providerId, subscribed)
+          // Drops the pages Next kept for the Back button, which were rendered
+          // with the old services; without it, Back can still say none are
+          // picked. A guest's action does this with revalidatePath.
+          router.refresh()
         }
         setSuccess(providerId)
       } catch (err) {
@@ -199,7 +205,15 @@ export function StreamingPicker({
         )
       }
     },
-    [getToken, guest, subscribedCount, setPending, setSuccess, setFailure],
+    [
+      getToken,
+      guest,
+      router,
+      subscribedCount,
+      setPending,
+      setSuccess,
+      setFailure,
+    ],
   )
 
   if (loadError) {

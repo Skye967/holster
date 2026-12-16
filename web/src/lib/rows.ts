@@ -1,0 +1,134 @@
+import { gatewayFetch, type GetToken } from "@/lib/gateway"
+
+// These mirror gateway/rows.go's agentRowEntry, agentRowCard, agentRowCards
+// and agentRowPage — field names must match their JSON tags exactly.
+export interface RowEntry {
+  id: string
+  heading: string
+}
+
+export interface RowCard {
+  tmdb_id: number
+  media_type: "movie" | "tv"
+  title: string
+  year: number | null
+  poster_url: string
+  vote_average: number
+}
+
+// For "Today's pick", id is the chosen row's and heading is "Today's pick: "
+// and that row's. A pick with no cards keeps "todays-pick".
+export interface RowCards {
+  id: string
+  heading: string
+  cards: RowCard[]
+  total_results: number
+}
+
+export interface RowPage {
+  cards: RowCard[]
+  page: number
+  total_pages: number
+  total_results: number
+}
+
+// Mirrors rows.py's MIN_ROW_CARDS: a row with fewer can't fill a screen, so
+// the page leaves it out.
+export const MIN_ROW_CARDS = 6
+
+// Shown when nothing on the page could load; shared by the list and the rows.
+export const ROWS_FAILED_TEXT =
+  "Can't load titles right now — give it a minute and try again"
+
+// Thrown on the gateway's 429 (rows.go's row limiter): a wait, not a failure.
+export class RowsRateLimitedError extends Error {}
+
+// providers is null for an account, whose services the gateway reads from its
+// own rows; a guest has none there, so it uses the guest routes and sends its
+// ticked services.
+//
+// No client timeout, for watchlist.ts's reason: the gateway gives its agent
+// call watchlistTimeout (20s), after an account's own lookup of up to 2s, and a
+// shorter bound here would abort a row that might still arrive.
+//
+// A null body is a GET. Content-Type is sent on both routes' POSTs, as the
+// verdict PUTs do: the guest route 415s without it.
+async function rowsFetch<T>(
+  path: string,
+  body: object | null,
+  providers: number[] | null,
+  getToken: GetToken,
+): Promise<T> {
+  const guest = providers !== null
+  const res = await gatewayFetch(
+    `${guest ? "/guest" : "/api"}${path}`,
+    body === null
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...body, ...(guest && { providers }) }),
+        },
+    guest ? null : getToken,
+  )
+  if (res.status === 429) throw new RowsRateLimitedError()
+  if (!res.ok) throw new Error(`status ${res.status}`)
+  return res.json()
+}
+
+// Today's rows, in page order.
+export function fetchRows(
+  providers: number[] | null,
+  getToken: GetToken,
+): Promise<RowEntry[]> {
+  return rowsFetch("/rows", null, providers, getToken)
+}
+
+// The cards one row shows today.
+export function fetchRowCards(
+  rowId: string,
+  providers: number[] | null,
+  getToken: GetToken,
+): Promise<RowCards> {
+  return rowsFetch("/rows/cards", { row_id: rowId }, providers, getToken)
+}
+
+// One page of everything a row matches, in the row's own order. Takes a real
+// row's id: the agent refuses "todays-pick" here.
+export function fetchRowPage(
+  rowId: string,
+  page: number,
+  providers: number[] | null,
+  getToken: GetToken,
+): Promise<RowPage> {
+  return rowsFetch("/rows/page", { row_id: rowId, page }, providers, getToken)
+}
+
+// The gateway refills one request a second for all of a caller's rows
+// together, so of the rows refused at the same moment only one gets through
+// each second. The bound leaves room for a page's 17 rows to take turns, but
+// is no guarantee: guests are counted by IP address, so those on one network
+// share the refill.
+const MAX_RETRIES = 20
+
+// Repeats a request while the gateway answers 429, and only then: any other
+// error is thrown at once. Aborting the signal stops the waiting, so a page
+// the user has left doesn't keep spending the limit; it does not cancel a
+// request already sent. delayMs is a parameter for the tests.
+export async function retryRateLimited<T>(
+  request: () => Promise<T>,
+  signal: AbortSignal,
+  delayMs = 1000,
+): Promise<T> {
+  for (let retries = 0; ; retries++) {
+    try {
+      return await request()
+    } catch (err) {
+      if (!(err instanceof RowsRateLimitedError) || retries === MAX_RETRIES) {
+        throw err
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, delayMs))
+    signal.throwIfAborted()
+  }
+}
