@@ -10,16 +10,18 @@ about:
 
 - **Names, not IDs.** Callers pass "Tilda Swinton" and "heist"; the client
   resolves them to TMDB person and keyword IDs and caches the mapping, up to
-  ``CACHE_MAX_ENTRIES`` names of each kind. Genre names resolve against a frozen
+  ``CACHE_MAX_ENTRIES`` names of each kind. A browse row (``rows.py``) is the
+  exception: its keyword is an ID written in code. Genre names resolve against a frozen
   table — TMDB's genre list is reference data that changes about twice a decade.
 - **The correctness floors.** ``watch_region`` is required on
   every call whose answer depends on country — availability, and any browse that
   filters by service. Name search does not: ``/search/multi`` takes no region,
   and the availability step that follows it carries one. ``discover``'s
-  ``vote_count.gte`` floor follows the sort and no caller sets it; subscription
-  matching is ``flatrate`` only, kept separate from the ``rent|buy`` a caller
-  has to ask for by name. The one URL that arrives whole rather than built
-  here — a title's watch page — is dropped unless it is https.
+  ``vote_count.gte`` floor follows the sort, and only a browse row
+  (``rows.py``) sets its own; subscription matching is ``flatrate`` only,
+  kept separate from the ``rent|buy`` a caller has to ask for by name. The
+  one URL that arrives whole rather than built here — a title's watch page —
+  is dropped unless it is https.
 - **"Nothing matched" vs "something broke."** No results is an empty list, never
   an exception. Only TMDB being unreachable or returning 429/5xx raises
   (``TMDBUnavailable``), which the caller turns into "try again later" — never a
@@ -62,13 +64,15 @@ LANGUAGE = "en-US"
 # top-rated TV drama was led by 55–115-vote shows. Movies stay at 50 at a known
 # cost, so that a well-rated film with few votes can still be found: "the highest
 # rated movies" reaches fan-voted concert films at 76–168 votes, and the rank call,
-# which sees no rating or vote count, has nothing to set them aside on.
+# which sees no rating or vote count, has nothing to set them aside on. A browse
+# row may set its own floor (discover_page()'s min_vote_count); a search cannot.
 MIN_VOTE_COUNT_TOP_RATED: dict[MediaType, int] = {"movie": 50, "tv": 100}
 
 # The newest sort orders by release date, so with no floor its top mixes in titles
 # nobody has voted on. Ten keeps last week's releases and drops titles with almost
 # no votes. discover()'s released_since window carries it too on the default sort:
 # a few months of releases, unfloored, is mostly titles nobody has rated yet.
+# A browse row may set its own floor here too.
 MIN_VOTE_COUNT_NEWEST = 10
 
 # TMDB's fixed page size for every list endpoint. Callers read it to tell
@@ -669,6 +673,8 @@ class TMDBClient:
         released_since: date | None = None,
         sort_by: DiscoverSort = "vote_count.desc",
         monetization: Monetization = "subscription",
+        min_vote_count: int | None = None,
+        keyword_ids: list[int] | None = None,
         page: int = 1,
     ) -> DiscoverPage:
         """The workhorse. TMDB applies every hard constraint here; the model's
@@ -693,12 +699,32 @@ class TMDBClient:
         ``released_since`` is a release-date lower bound to the day, and takes
         the newest sort's vote floor on the default sort. It and
         ``release_year_gte`` write the same parameter, so passing both raises.
+
+        ``min_vote_count`` replaces whichever floor the sort or
+        ``released_since`` would set, and sets one where there is none.
+        ``keyword_ids`` are TMDB keyword IDs sent as they are, any of them
+        matching as with ``keywords``; they and ``keywords`` write the same
+        parameter, so passing both raises. Both are for rows.py's table, whose
+        numbers are written in code. A search filled in by a model or a
+        browser cannot reach them: discover() takes neither, and
+        results_page(), which calls this method directly, passes catalog_tool's
+        DiscoverQuery, which holds discover()'s arguments and no others.
         """
         _validate_media_type(media_type)
         _validate_region(watch_region)
         _validate_page(page)
         if released_since is not None and release_year_gte is not None:
             raise ValueError("pass released_since or release_year_gte, not both")
+        if keywords and keyword_ids:
+            raise ValueError("pass keywords or keyword_ids, not both")
+        if keyword_ids and any(i <= 0 for i in keyword_ids):
+            raise ValueError(
+                f"keyword_ids must be positive TMDB ids, got {keyword_ids}"
+            )
+        if min_vote_count is not None and min_vote_count < 0:
+            raise ValueError(
+                f"min_vote_count must not be negative, got {min_vote_count}"
+            )
 
         date_field = (
             "primary_release_date" if media_type == "movie" else "first_air_date"
@@ -710,10 +736,13 @@ class TMDBClient:
             "language": LANGUAGE,
             "page": page,
         }
-        # No floor on the default sort without a window: it already orders by
-        # vote count, so a low-vote row reaches the tail rather than the top, and
-        # on a narrow request the tail is the answer.
-        if sort_by == "vote_average.desc":
+        # A caller's min_vote_count, when set, is the floor. Otherwise the sort
+        # decides, with no floor on the default sort without a window: it
+        # already orders by vote count, so a low-vote row reaches the tail
+        # rather than the top, and on a narrow request the tail is the answer.
+        if min_vote_count is not None:
+            params["vote_count.gte"] = min_vote_count
+        elif sort_by == "vote_average.desc":
             params["vote_count.gte"] = MIN_VOTE_COUNT_TOP_RATED[media_type]
         elif sort_by == "newest" or released_since is not None:
             params["vote_count.gte"] = MIN_VOTE_COUNT_NEWEST
@@ -774,6 +803,8 @@ class TMDBClient:
             # behaviour to buy by changing it.
             self._resolve_into(params, "without_keywords", without_keywords, "keyword"),
         )
+        if keyword_ids:
+            params["with_keywords"] = "|".join(str(int(i)) for i in keyword_ids)
         _genres_into(params, "with_genres", genres, media_type)
         _genres_into(params, "without_genres", without_genres, media_type)
 
@@ -795,9 +826,9 @@ class TMDBClient:
 
         data = await self._get(f"/discover/{media_type}", params)
         return {
-            "results": [_trim_title(r, media_type) for r in data.get("results", [])],
-            "total_pages": data.get("total_pages", 0),
-            "total_results": data.get("total_results", 0),
+            "results": [_trim_title(r, media_type) for r in data.get("results") or []],
+            "total_pages": data.get("total_pages") or 0,
+            "total_results": data.get("total_results") or 0,
         }
 
     async def discover(

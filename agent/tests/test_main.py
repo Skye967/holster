@@ -15,6 +15,7 @@ from holster_catalog.testing import (
     make_intent,
     ok_compose,
     rank_reply,
+    raw_movie,
     scripted,
     search_call,
 )
@@ -251,6 +252,105 @@ def test_results_page_rejects_a_field_it_does_not_know() -> None:
     )
 
     assert resp.status_code == 422
+
+
+# --- /rows -----------------------------------------------------------------
+#
+# The browse page's rows. The body names a row by id and never a search; the
+# table and its rules are tested in the library.
+
+
+def _poster_page(
+    *tmdb_ids: int, total_pages: int, total_results: int
+) -> dict[str, object]:
+    return {
+        "results": [raw_movie(i, poster=True) for i in tmdb_ids],
+        "total_pages": total_pages,
+        "total_results": total_results,
+    }
+
+
+def test_rows_lists_ids_and_headings() -> None:
+    resp = client.get("/rows")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body[0] == {"id": "popular-new-movies", "heading": "Popular new movies"}
+    assert body[-1] == {"id": "todays-pick", "heading": "Today's pick"}
+
+
+def test_row_cards_returns_slim_cards() -> None:
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.pages(
+        "/discover/movie", _poster_page(1, 2, total_pages=1, total_results=2)
+    )
+    app.dependency_overrides[get_tmdb_client] = fake_tmdb.client
+
+    resp = client.post(
+        "/rows/cards",
+        json={"row_id": "comedy-movies", "watch_region": "US", "watch_providers": [8]},
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["id"] == "comedy-movies"
+    assert body["heading"] == "Comedy movies"
+    assert body["total_results"] == 2
+    assert sorted(c["tmdb_id"] for c in body["cards"]) == [1, 2]
+
+
+def test_row_page_returns_one_page() -> None:
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok(
+        "/discover/movie", _poster_page(1, 2, total_pages=9, total_results=170)
+    )
+    app.dependency_overrides[get_tmdb_client] = fake_tmdb.client
+
+    resp = client.post(
+        "/rows/page",
+        json={
+            "row_id": "comedy-movies",
+            "page": 4,
+            "watch_region": "US",
+            "watch_providers": [8],
+        },
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [c["tmdb_id"] for c in body["cards"]] == [1, 2]
+    assert {k: body[k] for k in ("page", "total_pages", "total_results")} == {
+        "page": 4,
+        "total_pages": 9,
+        "total_results": 170,
+    }
+    assert fake_tmdb.params_for("/discover/movie")["page"] == "4"
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/rows/cards",
+            {"row_id": "comedy-movies", "watch_region": "US", "sort_by": "newest"},
+        ),
+        ("/rows/page", {"row_id": "todays-pick", "page": 1, "watch_region": "US"}),
+        (
+            "/rows/cards",
+            {"row_id": "comedy-movies", "watch_region": "usa", "watch_providers": [8]},
+        ),
+    ],
+)
+def test_row_routes_reject_a_body_outside_the_table(
+    path: str, body: dict[str, object]
+) -> None:
+    fake_tmdb = FakeTMDB()
+    app.dependency_overrides[get_tmdb_client] = fake_tmdb.client
+
+    resp = client.post(path, json=body)
+
+    assert resp.status_code == 422
+    assert fake_tmdb.requests == []
 
 
 async def _run_lifespan(test_app: FastAPI) -> None:

@@ -1,8 +1,8 @@
 # holster-catalog
 
 Holster's catalog core: `tmdb.py`, an async client for the TMDB API; `catalog_tool.py`,
-which puts a model in front of it; `graph.py`, the turn's steps; and `turn.py`, a turn as
-its callers see it. The FastAPI service in `agent/` imports it and is, so far, its only
+which puts a model in front of it; `graph.py`, the turn's steps; `turn.py`, a turn as
+its callers see it; and `rows.py`, the browse page's rows, which use no model. The FastAPI service in `agent/` imports it and is, so far, its only
 consumer.
 
 It serves no HTTP, its code reads no environment variable, it imports no model provider,
@@ -25,6 +25,7 @@ Import from the package root: `__all__` is the public API and what the version c
 | `holster_catalog.catalog_tool` | The declared tools, the prompts and the catalog ladder |
 | `holster_catalog.graph` | The turn as a LangGraph graph: `build_turn`, `CatalogGraph`, `TurnContext`, `TurnState` |
 | `holster_catalog.turn` | `stream_turn`, `Turn`, the events `Opener` and `Intent`, the outcomes `Results` and `Message` |
+| `holster_catalog.rows` | The browse page's row table: `row_list`, `row_cards`, `row_page`, `browse_day` |
 | `holster_catalog.testing` | Test doubles: `FakeTMDB`, `ScriptedChatModel`, scripted replies |
 
 `holster_catalog.testing` ships because the service's tests need it too. It is outside

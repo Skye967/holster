@@ -1,0 +1,647 @@
+"""Browse row tests — offline, against FakeTMDB."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Coroutine
+from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any
+from unittest.mock import AsyncMock
+
+import httpx2
+import pytest
+from pydantic import ValidationError
+
+from holster_catalog import rows, tmdb
+from holster_catalog.rows import (
+    PICK_ID,
+    PICK_POOL,
+    ROWS,
+    RowCardsRequest,
+    RowPageRequest,
+    browse_day,
+    row_cards,
+    row_list,
+    row_page,
+)
+from holster_catalog.testing import FakeTMDB, raw_movie
+from holster_catalog.tmdb import (
+    LAST_PAGE,
+    MIN_VOTE_COUNT_NEWEST,
+    PAGE_SIZE,
+    TMDBUnavailable,
+    is_genre_resolved,
+)
+
+
+def run[T](coro: Coroutine[Any, Any, T]) -> T:
+    return asyncio.run(coro)
+
+
+def noon(day: date) -> datetime:
+    """A moment whose browse day is ``day``."""
+    return datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
+
+
+JUNE = noon(date(2026, 6, 1))
+
+
+def page(*tmdb_ids: int, total_results: int = 0) -> dict[str, Any]:
+    total = total_results or len(tmdb_ids)
+    return {
+        "results": [raw_movie(i, poster=True) for i in tmdb_ids],
+        "total_pages": -(-total // PAGE_SIZE),
+        "total_results": total,
+    }
+
+
+def full_pool() -> list[dict[str, Any]]:
+    """Five full pages: ids 1..100."""
+    return [
+        page(*range(start, start + PAGE_SIZE), total_results=4000)
+        for start in range(1, 100, PAGE_SIZE)
+    ]
+
+
+def cards(
+    fake: FakeTMDB,
+    row_id: str,
+    now: datetime = JUNE,
+    providers: list[int] | None = None,
+) -> rows.RowCards:
+    return run(
+        row_cards(
+            fake.client(),
+            row_id=row_id,
+            watch_region="US",
+            watch_providers=[8, 9] if providers is None else providers,
+            now=now,
+        )
+    )
+
+
+def ids(result: rows.RowCards | rows.RowPage) -> list[int]:
+    return [c["tmdb_id"] for c in result["cards"]]
+
+
+def pick_day(*media_types: str) -> tuple[datetime, list[rows.Row]]:
+    """A browse day whose pick tries rows of these media types, in this
+    order, and the rows it tries."""
+    day = date(2026, 6, 1)
+    while [r.media_type for r in rows._pick_tries(day)][: len(media_types)] != [
+        *media_types
+    ]:
+        day += timedelta(days=1)
+    return noon(day), rows._pick_tries(day)
+
+
+# --- the browse day ---------------------------------------------------------
+
+
+def test_the_browse_day_changes_at_ten_utc() -> None:
+    assert browse_day(datetime(2026, 12, 15, 9, 59, tzinfo=UTC)) == date(2026, 12, 14)
+    assert browse_day(datetime(2026, 12, 15, 10, 0, tzinfo=UTC)) == date(2026, 12, 15)
+
+
+def test_the_browse_day_reads_another_timezone_as_utc() -> None:
+    eastern = timezone(timedelta(hours=-5))
+    assert browse_day(datetime(2026, 12, 15, 4, 59, tzinfo=eastern)) == date(
+        2026, 12, 14
+    )
+    assert browse_day(datetime(2026, 12, 15, 5, 0, tzinfo=eastern)) == date(
+        2026, 12, 15
+    )
+
+
+def test_the_browse_day_refuses_a_naive_datetime() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        browse_day(datetime(2026, 12, 15, 12))
+
+
+# --- the table --------------------------------------------------------------
+
+
+def test_row_ids_are_unique_lowercase_slugs() -> None:
+    all_ids = [r.id for r in ROWS + PICK_POOL]
+    assert len(set(all_ids)) == len(all_ids)
+    assert PICK_ID not in all_ids
+    for row_id in [*all_ids, PICK_ID]:
+        assert re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", row_id), row_id
+
+
+def test_every_rows_genres_exist_for_its_media_type() -> None:
+    """discover_page() drops a genre it does not know and searches without it."""
+    for row in ROWS + PICK_POOL:
+        for name in row.genres + row.without_genres:
+            assert is_genre_resolved(row.media_type, name), (row.id, name)
+
+
+def test_a_shuffled_row_sorts_by_vote_count() -> None:
+    """Its pool is its first hundred by vote count."""
+    for row in ROWS + PICK_POOL:
+        if row.shuffled:
+            assert row.sort_by == "vote_count.desc", row.id
+
+
+def test_a_season_starts_before_it_ends() -> None:
+    """One that ran past 31 December would never be in season."""
+    for row in ROWS + PICK_POOL:
+        if row.season is not None:
+            start, end = row.season
+            assert start <= end, row.id
+
+
+# --- the row list -----------------------------------------------------------
+
+
+def test_the_row_list_out_of_season_is_sixteen_rows_in_table_order() -> None:
+    listed = row_list(JUNE)
+
+    assert [e["heading"] for e in listed] == [
+        "Popular new movies",
+        "Popular new shows",
+        "Comedy movies",
+        "Drama shows",
+        "Action movies",
+        "Crime shows",
+        "Critically acclaimed movies",
+        "Comedy shows",
+        "Horror movies",
+        "Critically acclaimed shows",
+        "Family movie night",
+        "Documentary series",
+        "90s throwback movies",
+        "Newest shows",
+        "Sci-fi movies",
+        "Today's pick",
+    ]
+    assert listed[2] == {"id": "comedy-movies", "heading": "Comedy movies"}
+    assert listed[-1]["id"] == PICK_ID
+
+
+def test_the_holiday_row_is_third_in_season() -> None:
+    listed = row_list(noon(date(2026, 12, 15)))
+
+    assert len(listed) == 17
+    assert listed[2] == {"id": "holiday-movies", "heading": "Holiday movies"}
+    assert listed[3]["id"] == "comedy-movies"
+
+
+@pytest.mark.parametrize(
+    ("day", "in_season"),
+    [
+        (date(2026, 11, 19), False),
+        (date(2026, 11, 20), True),
+        (date(2026, 12, 26), True),
+        (date(2026, 12, 27), False),
+    ],
+)
+def test_the_season_includes_both_boundary_days(day: date, in_season: bool) -> None:
+    listed = [e["id"] for e in row_list(noon(day))]
+    assert ("holiday-movies" in listed) is in_season
+
+
+def test_the_season_goes_by_the_browse_day() -> None:
+    before_ten = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
+    assert "holiday-movies" not in [e["id"] for e in row_list(before_ten)]
+
+
+# --- a shuffled row ---------------------------------------------------------
+
+
+def test_a_shuffled_row_shows_twenty_of_its_first_hundred() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+
+    result = cards(fake, "comedy-movies")
+
+    assert result["id"] == "comedy-movies"
+    assert result["heading"] == "Comedy movies"
+    assert result["total_results"] == 4000
+    shown = ids(result)
+    assert len(shown) == len(set(shown)) == PAGE_SIZE
+    assert set(shown) <= set(range(1, 101))
+    assert shown != list(range(1, 21))
+    assert sorted(int(p["page"]) for p in fake.all_params_for("/discover/movie")) == [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ]
+
+
+def test_the_shuffle_holds_for_a_day_and_changes_the_next() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+
+    morning = ids(cards(fake, "comedy-movies", datetime(2026, 6, 1, 10, tzinfo=UTC)))
+    night = ids(cards(fake, "comedy-movies", datetime(2026, 6, 2, 9, 59, tzinfo=UTC)))
+    next_day = ids(cards(fake, "comedy-movies", datetime(2026, 6, 2, 10, tzinfo=UTC)))
+
+    assert morning == night
+    assert morning != next_day
+
+
+def test_two_rows_shuffle_differently_on_one_day() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+
+    assert ids(cards(fake, "comedy-movies")) != ids(cards(fake, "action-movies"))
+
+
+def test_a_pool_under_a_hundred_shuffles_what_there_is() -> None:
+    fake = FakeTMDB()
+    fake.pages(
+        "/discover/movie",
+        page(*range(1, 21), total_results=50),
+        page(*range(21, 41), total_results=50),
+        page(*range(41, 51), total_results=50),
+    )
+
+    result = cards(fake, "comedy-movies")
+
+    assert len(result["cards"]) == PAGE_SIZE
+    assert set(ids(result)) <= set(range(1, 51))
+    assert result["total_results"] == 50
+    assert fake.count("/discover/movie") == 3
+
+
+def test_a_row_under_one_page_is_one_request() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1, 2, 3, 4, 5))
+
+    result = cards(fake, "comedy-movies")
+
+    assert sorted(ids(result)) == [1, 2, 3, 4, 5]
+    assert fake.count("/discover/movie") == 1
+
+
+def test_a_title_with_no_poster_is_left_out() -> None:
+    fake = FakeTMDB()
+    fake.pages(
+        "/discover/movie",
+        {
+            "results": [
+                raw_movie(1, poster=True),
+                raw_movie(2),
+                raw_movie(3, poster=True),
+            ],
+            "total_results": 3,
+        },
+    )
+
+    result = cards(fake, "comedy-movies")
+
+    assert sorted(ids(result)) == [1, 3]
+    assert result["total_results"] == 3
+    assert all(c["poster_url"] for c in result["cards"])
+
+
+def test_a_title_tmdb_repeats_across_pages_is_shown_once() -> None:
+    fake = FakeTMDB()
+    fake.pages(
+        "/discover/movie",
+        page(*range(1, 21), total_results=40),
+        page(*range(1, 21), total_results=40),
+    )
+
+    shown = ids(cards(fake, "comedy-movies"))
+
+    assert sorted(shown) == list(range(1, 21))
+    assert fake.count("/discover/movie") == 2
+
+
+def test_a_card_is_slim() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(7))
+
+    [card] = cards(fake, "comedy-movies")["cards"]
+
+    assert card == {
+        "tmdb_id": 7,
+        "media_type": "movie",
+        "title": "Title 7",
+        "year": 2020,
+        "poster_url": "https://image.tmdb.org/t/p/w342/7.jpg",
+        "vote_average": 7.5,
+    }
+
+
+# --- a fixed-order row ------------------------------------------------------
+
+
+def test_a_fixed_order_row_is_page_one_in_tmdbs_order() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+
+    result = cards(fake, "critically-acclaimed-movies")
+
+    assert ids(result) == list(range(1, 21))
+    assert fake.count("/discover/movie") == 1
+
+
+def test_an_acclaimed_row_sends_its_own_vote_minimum() -> None:
+    fake = FakeTMDB()
+
+    cards(fake, "critically-acclaimed-movies")
+    cards(fake, "critically-acclaimed-shows")
+
+    movie = fake.params_for("/discover/movie")
+    tv = fake.params_for("/discover/tv")
+    assert movie["vote_count.gte"] == tv["vote_count.gte"] == "1000"
+    assert movie["sort_by"] == tv["sort_by"] == "vote_average.desc"
+    assert movie["without_genres"] == "99"
+    assert "without_genres" not in tv
+
+
+def test_a_row_searches_the_callers_services_and_region() -> None:
+    fake = FakeTMDB()
+
+    cards(fake, "comedy-movies")
+
+    params = fake.params_for("/discover/movie")
+    assert params["watch_region"] == "US"
+    assert params["with_watch_providers"] == "8|9"
+    assert params["with_watch_monetization_types"] == "flatrate"
+    assert params["with_genres"] == "35"
+    assert params["sort_by"] == "vote_count.desc"
+    assert "vote_count.gte" not in params
+
+
+def test_popular_new_reads_ninety_one_days_back_from_the_browse_day() -> None:
+    fake = FakeTMDB()
+
+    cards(fake, "popular-new-shows", datetime(2026, 6, 2, 9, 0, tzinfo=UTC))
+
+    params = fake.params_for("/discover/tv")
+    assert params["first_air_date.gte"] == "2026-03-02"
+    assert params["sort_by"] == "vote_count.desc"
+    assert params["vote_count.gte"] == str(MIN_VOTE_COUNT_NEWEST)
+
+
+def test_a_decade_row_sends_both_year_bounds() -> None:
+    fake = FakeTMDB()
+
+    cards(fake, "90s-throwback-movies")
+
+    params = fake.params_for("/discover/movie")
+    assert params["primary_release_date.gte"] == "1990-01-01"
+    assert params["primary_release_date.lte"] == "1999-12-31"
+
+
+def test_the_holiday_row_sends_its_keyword_id_with_no_lookup() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+
+    result = cards(fake, "holiday-movies")
+
+    assert len(result["cards"]) == PAGE_SIZE
+    assert fake.count("/search/keyword") == 0
+    for params in fake.all_params_for("/discover/movie"):
+        assert params["with_keywords"] == "207317"
+
+
+# --- the pick ---------------------------------------------------------------
+
+
+def one_run() -> list[date]:
+    n = len(PICK_POOL)
+    first = date.fromordinal(date(2026, 6, 1).toordinal() // n * n)
+    return [first + timedelta(days=i) for i in range(n)]
+
+
+def test_the_pick_starts_at_every_pool_row_once_a_run() -> None:
+    starts = [rows._pick_tries(day)[0] for day in one_run()]
+    assert sorted(r.id for r in starts) == sorted(r.id for r in PICK_POOL)
+
+
+def test_a_days_tries_are_three_different_rows() -> None:
+    for day in one_run():
+        assert len({r.id for r in rows._pick_tries(day)}) == rows.PICK_TRIES
+
+
+def test_a_fallback_is_not_the_start_of_the_day_before_or_after() -> None:
+    """A thin row would otherwise hand over the pick its caller sees a day
+    either side."""
+    run = one_run()
+    for before, day, after in zip(run, run[1:], run[2:], strict=False):
+        fallbacks = rows._pick_tries(day)[1:]
+        assert rows._pick_tries(before)[0] not in fallbacks
+        assert rows._pick_tries(after)[0] not in fallbacks
+
+
+def test_the_pick_is_a_pool_row_under_its_own_id() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", *full_pool())
+    now, tries = pick_day("movie")
+
+    result = cards(fake, PICK_ID, now)
+
+    assert result["id"] == tries[0].id
+    assert result["heading"] == f"Today's pick: {tries[0].heading}"
+    assert len(result["cards"]) == PAGE_SIZE
+
+
+def test_the_pick_moves_past_a_thin_row() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1, 2, 3, 4, 5))
+    fake.pages("/discover/tv", page(*range(1, 7)))
+    now, tries = pick_day("movie", "tv")
+
+    result = cards(fake, PICK_ID, now)
+
+    assert result["id"] == tries[1].id
+    assert result["heading"] == f"Today's pick: {tries[1].heading}"
+    assert len(result["cards"]) == 6
+
+
+def test_the_pick_gives_up_after_three_rows() -> None:
+    fake = FakeTMDB()
+    fake.pages("/discover/movie", page(1, 2, 3, 4, 5))
+    now, _ = pick_day("movie", "movie", "movie")
+
+    result = cards(fake, PICK_ID, now)
+
+    assert result == {
+        "id": PICK_ID,
+        "heading": "Today's pick",
+        "cards": [],
+        "total_results": 0,
+    }
+    assert fake.count("/discover/movie") == 3
+
+
+def test_a_page_that_fails_fails_the_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
+    fake = FakeTMDB()
+    # Page 1 is read alone, so it takes the 200. Pages 2-5 are read together
+    # and each is sent MAX_RETRIES + 1 times; a 500 for every one of those,
+    # so the test does not depend on which page takes which.
+    fake.queue(
+        "/discover/movie",
+        httpx2.Response(200, json=page(*range(1, 21), total_results=4000)),
+        *[httpx2.Response(500) for _ in range(4 * (tmdb.MAX_RETRIES + 1))],
+    )
+
+    with pytest.raises(TMDBUnavailable):
+        cards(fake, "comedy-movies")
+
+    assert fake.count("/discover/movie") == 1 + 4 * (tmdb.MAX_RETRIES + 1)
+
+
+def test_the_pick_does_not_move_past_a_row_that_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
+    fake = FakeTMDB()
+    fake.queue(
+        "/discover/movie",
+        *[httpx2.Response(500) for _ in range(tmdb.MAX_RETRIES + 1)],
+    )
+    # A second row tried would be answered: an emptied queue answers 200.
+    fake.pages("/discover/tv", *full_pool())
+    now, _ = pick_day("movie", "tv")
+
+    with pytest.raises(TMDBUnavailable):
+        cards(fake, PICK_ID, now)
+
+    assert len(fake.requests) == tmdb.MAX_RETRIES + 1
+
+
+# --- a row's page -----------------------------------------------------------
+
+
+def row_page_of(
+    fake: FakeTMDB, row_id: str, page_number: int, providers: list[int] | None = None
+) -> rows.RowPage:
+    return run(
+        row_page(
+            fake.client(),
+            row_id=row_id,
+            page=page_number,
+            watch_region="US",
+            watch_providers=[8] if providers is None else providers,
+            now=JUNE,
+        )
+    )
+
+
+def test_a_rows_page_is_in_the_rows_own_order_and_never_shuffled() -> None:
+    fake = FakeTMDB()
+    fake.ok("/discover/movie", page(*range(1, 21), total_results=18000))
+
+    result = row_page_of(fake, "comedy-movies", 3)
+
+    assert ids(result) == list(range(1, 21))
+    assert result["page"] == 3
+    assert result["total_pages"] == LAST_PAGE
+    assert result["total_results"] == 18000
+    params = fake.params_for("/discover/movie")
+    assert params["page"] == "3"
+    assert params["sort_by"] == "vote_count.desc"
+    assert fake.count("/discover/movie") == 1
+
+
+def test_a_rows_page_keeps_the_rows_vote_minimum() -> None:
+    fake = FakeTMDB()
+
+    row_page_of(fake, "critically-acclaimed-shows", 2)
+
+    assert fake.params_for("/discover/tv")["vote_count.gte"] == "1000"
+
+
+def test_a_rows_page_leaves_out_a_title_with_no_poster() -> None:
+    fake = FakeTMDB()
+    fake.ok(
+        "/discover/movie",
+        {"results": [raw_movie(1), raw_movie(2, poster=True)], "total_pages": 1},
+    )
+
+    assert ids(row_page_of(fake, "comedy-movies", 1)) == [2]
+
+
+def test_every_row_in_the_table_builds_a_search_tmdb_accepts() -> None:
+    """discover_page() refuses some pairs of arguments, such as a release
+    window beside a year."""
+    for row in ROWS + PICK_POOL:
+        row_page_of(FakeTMDB(), row.id, 1)
+
+
+def test_a_rows_page_does_not_take_the_pick() -> None:
+    with pytest.raises(ValueError, match="the pick has no row of its own"):
+        row_page_of(FakeTMDB(), PICK_ID, 1)
+
+
+# --- no services, and ids nobody declared -----------------------------------
+
+
+@pytest.mark.parametrize("row_id", ["comedy-movies", PICK_ID])
+def test_no_providers_is_an_empty_row_and_no_request(row_id: str) -> None:
+    fake = FakeTMDB()
+
+    result = cards(fake, row_id, providers=[])
+
+    assert result["id"] == row_id
+    assert result["cards"] == []
+    assert result["total_results"] == 0
+    assert fake.requests == []
+
+
+def test_no_providers_is_an_empty_page_and_no_request() -> None:
+    fake = FakeTMDB()
+
+    result = row_page_of(fake, "comedy-movies", 2, providers=[])
+
+    assert result == {"cards": [], "page": 2, "total_pages": 0, "total_results": 0}
+    assert fake.requests == []
+
+
+def test_an_unknown_row_id_raises() -> None:
+    with pytest.raises(ValueError, match="unknown row id"):
+        cards(FakeTMDB(), "no-such-row")
+
+
+def test_the_request_models_know_the_table() -> None:
+    RowCardsRequest(row_id="comedy-movies", watch_region="US")
+    RowCardsRequest(row_id=PICK_ID, watch_region="US")
+    RowCardsRequest(row_id="drama-movies", watch_region="US")
+    RowPageRequest(row_id="drama-movies", page=1, watch_region="US")
+
+    with pytest.raises(ValidationError):
+        RowCardsRequest(row_id="no-such-row", watch_region="US")
+    with pytest.raises(ValidationError):
+        RowPageRequest(row_id="no-such-row", page=1, watch_region="US")
+    with pytest.raises(ValidationError):
+        RowPageRequest(row_id=PICK_ID, page=1, watch_region="US")
+
+
+@pytest.mark.parametrize("page_number", [0, LAST_PAGE + 1])
+def test_the_page_request_caps_its_page(page_number: int) -> None:
+    with pytest.raises(ValidationError):
+        RowPageRequest(row_id="comedy-movies", page=page_number, watch_region="US")
+
+
+@pytest.mark.parametrize("region", ["usa", "us", ""])
+def test_the_request_models_reject_a_malformed_region(region: str) -> None:
+    with pytest.raises(ValidationError, match="watch_region"):
+        RowCardsRequest(row_id="comedy-movies", watch_region=region)
+    with pytest.raises(ValidationError, match="watch_region"):
+        RowPageRequest(row_id="comedy-movies", page=1, watch_region=region)
+
+
+def test_the_request_models_reject_a_field_they_do_not_know() -> None:
+    with pytest.raises(ValidationError):
+        RowCardsRequest.model_validate(
+            {"row_id": "comedy-movies", "watch_region": "US", "genres": ["horror"]}
+        )
+    with pytest.raises(ValidationError):
+        RowPageRequest.model_validate(
+            {
+                "row_id": "comedy-movies",
+                "page": 1,
+                "watch_region": "US",
+                "min_vote_count": 0,
+            }
+        )
