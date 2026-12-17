@@ -77,7 +77,7 @@ export function WatchlistView() {
 
   // Clears a title_verdicts row — the shared action behind both the
   // bookmark's "remove from watchlist" and an UnavailableRow's "Remove".
-  // Deliberately non-optimistic, unlike chat-panel.tsx's writeVerdict: there
+  // Deliberately non-optimistic, unlike use-verdicts.ts's writeVerdict: there
   // the mutated element is an icon flipping in place with an obvious spot to
   // show a rollback error; here the whole card leaves the grid, which would
   // need index-preserving reinsertion just to show one. Simpler to disable
@@ -131,7 +131,7 @@ export function WatchlistView() {
     [getToken, setPending, setFailure],
   )
 
-  // Locks a judgment in place — the same write chat-panel.tsx's dropdown
+  // Locks a judgment in place — the same write use-verdicts.ts
   // makes, reachable here too since a watchlist row also carries the
   // smaller judgment control. want_to_watch never appears as a target: the
   // bookmark (verdict="want_to_watch" on every row here) only ever clears.
@@ -200,7 +200,7 @@ export function WatchlistView() {
   if (items.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        Nothing saved yet — bookmark a title from chat to see it here.
+        Nothing saved yet — bookmark a title to see it here.
       </p>
     )
   }

@@ -1,3 +1,4 @@
+import type { AgentPick } from "@/lib/chat-socket"
 import { gatewayFetch, type GetToken } from "@/lib/gateway"
 
 // These mirror gateway/rows.go's agentRowEntry, agentRowCard, agentRowCards
@@ -36,11 +37,16 @@ export interface RowPage {
 // the page leaves it out.
 export const MIN_ROW_CARDS = 6
 
+// Mirrors tmdb.py's PAGE_SIZE: the most cards a row shows, and a page of
+// everything it matches.
+export const ROW_SIZE = 20
+
 // Shown when nothing on the page could load; shared by the list and the rows.
 export const ROWS_FAILED_TEXT =
   "Can't load titles right now — give it a minute and try again"
 
-// Thrown on the gateway's 429 (rows.go's row limiter): a wait, not a failure.
+// Thrown on the gateway's 429 (its row limiter, or its separate one for
+// details): a wait, not a failure.
 export class RowsRateLimitedError extends Error {}
 
 // providers is null for an account, whose services the gateway reads from its
@@ -102,6 +108,24 @@ export function fetchRowPage(
   getToken: GetToken,
 ): Promise<RowPage> {
   return rowsFetch("/rows/page", { row_id: rowId, page }, providers, getToken)
+}
+
+// Everything about one title, with where to watch it on the caller's services.
+// A TMDB failure, or an id TMDB no longer has, is a 200 marked unavailable
+// whose other fields are zero values, so it is thrown like any other failure.
+export async function fetchTitleDetails(
+  { tmdb_id, media_type }: Pick<RowCard, "tmdb_id" | "media_type">,
+  providers: number[] | null,
+  getToken: GetToken,
+): Promise<AgentPick> {
+  const pick = await rowsFetch<AgentPick>(
+    "/titles/details",
+    { tmdb_id, media_type },
+    providers,
+    getToken,
+  )
+  if (pick.unavailable) throw new Error("title unavailable")
+  return pick
 }
 
 // The gateway refills one request a second for all of a caller's rows

@@ -26,7 +26,7 @@ export default async function OnboardingPage() {
         <StreamingPicker guestProviders={guestProviders} />
       </div>
       <Button
-        render={<Link href="/chat" />}
+        render={<Link href="/browse" />}
         variant="link"
         className="mt-4 px-0"
       >

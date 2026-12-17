@@ -124,7 +124,7 @@ function Availability({
 // view. Meant to sit in a horizontal snap-scroll row (see chat-panel.tsx),
 // which is why it has a fixed width rather than flexing to its container.
 //
-// Verdict state and its mutations live in the caller (chat-panel.tsx), not
+// Verdict state and its mutations live in the caller (use-verdicts.ts), not
 // here — this stays a presentational component, and the same verdict map
 // keys every card showing the same title, so a toggle on one instance is
 // reflected on every other (e.g. a title repeated by "show me more").
@@ -320,7 +320,7 @@ export function TitleCard({
   )
 }
 
-// What a list of TitleCards takes from the chat's verdict state, so every
+// What a list of TitleCards takes from use-verdicts.ts, so every
 // card showing a title reads the same verdict and status.
 export type VerdictProps = Pick<
   React.ComponentProps<typeof TitleCard>,

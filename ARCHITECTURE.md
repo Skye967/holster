@@ -107,8 +107,8 @@ a write would hit a permission error.
 
 **Sign-in is optional, and what it costs is stated honestly.** A guest reaches the
 product without an account; everything user-scoped is a sign-in prompt rather than a
-wall. Signing out lands in the product, signed out — never on an onboarding screen that
-reads as though the account was wiped.
+wall. Signing out lands on the browse page, signed out, not on onboarding. No services are
+ticked for a guest at that point, so the page offers to pick some or sign in.
 
 A guest's chat history dies with the socket and a reload starts over. Signing in carries
 the provider picks and **not** the guest thread, which is why the prompt says "save

@@ -26,7 +26,7 @@ export function verdictKey(tmdbId: number, mediaType: "movie" | "tv"): string {
 
 // The single builder for PUT/DELETE /api/verdicts/{mediaType}/{tmdbId} — a
 // DELETE's ?expect is the gateway's required compare-and-delete guard
-// (verdicts.go's saveVerdict); omit it for a PUT. One place so chat-panel.tsx
+// (verdicts.go's saveVerdict); omit it for a PUT. One place so use-verdicts.ts
 // and watchlist-view.tsx can't drift on the query-string shape.
 export function verdictUrl(
   mediaType: "movie" | "tv",
@@ -43,7 +43,7 @@ export function verdictUrl(
 // lives in lib/gateway.ts rather than being redefined per caller.
 export class VerdictLockedError extends Error {}
 
-// Shown by both chat-panel.tsx and watchlist-view.tsx on a VerdictLockedError
+// Shown by both use-verdicts.ts and watchlist-view.tsx on a VerdictLockedError
 // — one source of truth so the two never drift.
 export const VERDICT_LOCKED_TEXT =
   "That title's already been rated — clear it first to change your answer"

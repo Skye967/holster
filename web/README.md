@@ -6,13 +6,13 @@ Next.js frontend. TypeScript, Tailwind, shadcn/ui, Clerk for auth.
 
 | Route                       | Purpose                                                           |
 | --------------------------- | ----------------------------------------------------------------- |
-| `/`                         | Redirects to `/onboarding` or `/chat`                             |
+| `/`                         | Redirects to `/onboarding` or `/browse`                           |
 | `/sign-in`, `/sign-up`      | Clerk-hosted authentication                                       |
 | `/chat`, `/chat/[id]`       | The single conversation; bare `/chat` reopens an account's latest |
-| `/browse`                   | Rows of titles on your services; nothing links to it yet          |
+| `/browse`                   | Home: rows of titles on your services                             |
 | `/connections`              | Tick the streaming services you subscribe to                      |
 | `/onboarding`               | The same picker, where `/` lands while nothing is ticked          |
-| `/watchlist`                | Titles saved from chat; a sign-in prompt for a guest              |
+| `/watchlist`                | Titles you saved; a sign-in prompt for a guest                    |
 | `/credits`                  | TMDB and JustWatch attribution                                    |
 | `/signed-in`, `/signed-out` | Clerk's landings; carry a guest's picks in, clear the cookie      |
 

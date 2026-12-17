@@ -122,11 +122,10 @@ MAX_HISTORY_TURNS = 20
 MAX_SHOWN = 2000
 
 # Hand-written, and the one turn that reaches no model at all. Composing it
-# would put the first message most new visitors ever see behind a call on a
-# 15-request-a-minute tier, to rephrase advice that is always the same; it
-# would also make a frame that gateway/chat.go meters neither by its
-# guest turn cap nor by its guest rate limiter — both gated on the frame carrying
-# providers — cost a model call.
+# would put a call on a 15-request-a-minute tier in front of advice that is
+# always the same, only to rephrase it; it would also make a frame that
+# gateway/chat.go meters neither by its guest turn cap nor by its guest rate
+# limiter — both gated on the frame carrying providers — cost a model call.
 NO_PROVIDERS_MESSAGE = (
     "You haven't picked any streaming services yet. Head to Connections to "
     "set them up and I'll be able to find something for you."

@@ -285,7 +285,7 @@ func TestSetVerdictReturns409WhenLocked(t *testing.T) {
 	}
 }
 
-// The client (chat-panel.tsx) distinguishes this from errVerdictLocked's 409
+// The client (use-verdicts.ts) distinguishes this from errVerdictLocked's 409
 // by this stable code, not by wording or by which HTTP method it sent — this
 // test pins the exact value that contract depends on.
 func TestSetVerdictReturns409WhenStale(t *testing.T) {

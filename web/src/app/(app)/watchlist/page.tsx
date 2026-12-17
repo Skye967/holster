@@ -23,7 +23,7 @@ export default async function WatchlistPage() {
           // isn't one. The page still shows what signing in unlocks.
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              Sign in to save titles from chat and see them here.
+              Sign in to save titles and see them here.
             </p>
             <Button render={<Link href={signInHref("/watchlist")} />}>
               Sign in
