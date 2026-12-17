@@ -192,6 +192,25 @@ def test_a_vote_minimum_replaces_the_sorts_floor() -> None:
     assert fake.params_for("/discover/tv")["vote_count.gte"] == "0"
 
 
+def test_any_of_several_original_languages_matches() -> None:
+    """A repeated code is sent once."""
+    fake = FakeTMDB()
+    run(
+        fake.client().discover(
+            media_type="tv",
+            watch_region="US",
+            original_languages=["fr", "es", "fr", "de"],
+        )
+    )
+    assert fake.params_for("/discover/tv")["with_original_language"] == "fr|es|de"
+
+
+def test_no_original_language_sends_no_language_filter() -> None:
+    fake = FakeTMDB()
+    run(fake.client().discover(media_type="movie", watch_region="US"))
+    assert "with_original_language" not in fake.params_for("/discover/movie")
+
+
 def test_keyword_ids_are_sent_with_no_lookup() -> None:
     fake = FakeTMDB()
     run(

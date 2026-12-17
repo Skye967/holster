@@ -81,7 +81,13 @@ from holster_catalog.testing import (
     raw_named,
     scripted,
 )
-from holster_catalog.tmdb import PAGE_SIZE, Title, TMDBClient, TMDBUnavailable
+from holster_catalog.tmdb import (
+    PAGE_SIZE,
+    OriginalLanguage,
+    Title,
+    TMDBClient,
+    TMDBUnavailable,
+)
 
 
 def run[T](coro: Coroutine[Any, Any, T]) -> T:
@@ -447,6 +453,7 @@ def test_search_never_relaxes_services_region_or_exclusions() -> None:
             release_year_gte=2015,
             keywords=["cozy"],
             without_genres=["horror"],
+            original_languages=["ko"],
         )
 
     result = run(
@@ -471,6 +478,7 @@ def test_search_never_relaxes_services_region_or_exclusions() -> None:
         assert params["with_watch_providers"] == "8|9"
         assert params["with_watch_monetization_types"] == "flatrate"
         assert params["without_genres"] == "27"  # horror, from the frozen table
+        assert params["with_original_language"] == "ko"
 
 
 def test_search_does_not_relax_when_the_first_query_fills_the_floor() -> None:
@@ -4063,6 +4071,7 @@ def test_discover_kwargs_drops_relaxed_keywords() -> None:
     args = make_intent(
         keywords=["heist"],
         genres=["Crime"],
+        original_languages=["ko", "ja"],
         max_runtime_minutes=100,
         release_year_gte=1990,
         release_year_lte=1999,
@@ -4072,6 +4081,7 @@ def test_discover_kwargs_drops_relaxed_keywords() -> None:
     widened = discover_kwargs(args, ["keywords"], "US", [8], TODAY)
 
     assert asked["keywords"] == ["heist"]
+    assert asked["original_languages"] == ["ko", "ja"]
     assert widened["keywords"] is None
     assert {k: v for k, v in widened.items() if k != "keywords"} == {
         k: v for k, v in asked.items() if k != "keywords"
@@ -4259,6 +4269,7 @@ def test_a_turns_intent_is_a_valid_page_request() -> None:
         _page_request(min_vote_count=0),
         _page_request(intent={**_wire_intent(), "min_vote_count": 0}),
         _page_request(intent={**_wire_intent(), "reply": "x" * 101}),
+        _page_request(intent={**_wire_intent(), "original_languages": ["qq"]}),
         _page_request(relaxed=["rating"]),
         _page_request(relaxed=["runtime"]),
         _page_request(relaxed=["keywords"] * 11),
@@ -4269,6 +4280,27 @@ def test_a_page_request_outside_its_caps_is_rejected(body: dict[str, Any]) -> No
         ResultsPageRequest.model_validate(body)
 
 
+def test_a_page_request_with_no_language_field_searches_every_language() -> None:
+    """A tab opened before the field existed sends none."""
+    intent = _wire_intent()
+    del intent["original_languages"]
+
+    req = ResultsPageRequest.model_validate(_page_request(intent=intent))
+
+    assert req.intent.original_languages == []
+
+
+def test_every_language_but_one_is_not_cut_to_ten() -> None:
+    """How "not in English" arrives; ten of them would be a different search."""
+    others = [code for code in get_args(OriginalLanguage) if code != "en"]
+
+    req = ResultsPageRequest.model_validate(
+        _page_request(intent=_wire_intent(original_languages=others))
+    )
+
+    assert req.intent.original_languages == others
+
+
 def test_search_args_trims_its_name_lists() -> None:
     names = [f"Name {i}" for i in range(12)]
 
@@ -4276,6 +4308,15 @@ def test_search_args_trims_its_name_lists() -> None:
 
     assert args.keywords == names[:10]
     assert args.cast == names[:10]
+
+
+def test_a_genre_asked_for_is_never_also_excluded() -> None:
+    args = SearchArgs(
+        media_type="movie", genres=["Horror"], without_genres=["horror ", "comedy"]
+    )
+
+    assert args.genres == ["Horror"]
+    assert args.without_genres == ["comedy"]
 
 
 def test_a_page_request_trims_names_like_the_turn() -> None:

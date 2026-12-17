@@ -93,7 +93,10 @@ class Case(BaseModel):
             # bound or the newest sort, and popular beside any sort but
             # vote_count.desc. The probe holds the default sort and no year, so a
             # case naming recent true beside a year or the newest sort, or popular
-            # true beside another sort, passes here and can never match.
+            # true beside another sort, passes here and can never match. They
+            # also drop from without_genres a genre that genres names, and the
+            # probe holds no genres, so a case naming one genre in both passes
+            # here and can never match.
             # Strict, and compared after: a value they would reject, coerce, clamp
             # or rewrite can never equal what the model's parsed reply holds.
             probe = schema.model_construct()

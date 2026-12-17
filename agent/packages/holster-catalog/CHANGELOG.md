@@ -5,6 +5,26 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.10.0 - 2026-12-17
+
+### Added
+
+- `SearchArgs.original_languages`: the original languages a search asks for, as TMDB
+  codes from a fixed list of 52, any of them matching. "Korean horror" filters on the
+  language, where it searched TMDB's sparse `korean` keyword. A search never widens past
+  it, and a `ResultsPageRequest` carries it; one without it searches every language, as
+  before.
+  Unlike the name lists it is not cut to ten, so "not in English" can list every
+  other language. "Not Korean" is an excluded keyword, as before.
+- `TMDBClient.discover()` and `discover_page()` take `original_languages`.
+- Three browse rows that "Today's pick" can choose: "Korean dramas", "Anime series" and
+  "World cinema".
+
+### Changed
+
+- `SearchArgs` drops a genre from `without_genres` when `genres` asks for it too. The
+  pair matched no title.
+
 ## 0.9.0 - 2026-12-16
 
 ### Added

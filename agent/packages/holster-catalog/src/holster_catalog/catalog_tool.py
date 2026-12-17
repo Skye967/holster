@@ -9,7 +9,8 @@ LangGraph graph whose edges hold the bound:
     search node      SearchArgs  -> Candidates      (TMDB applies every
                                                      hard constraint: service,
                                                      region, runtime, year,
-                                                     genre, exclusions)
+                                                     genre, language,
+                                                     exclusions)
     rank call        candidates  -> RankResult      (pick from what's real,
                                                      explain the fit)
     finish_search()  RankResult  -> picks           (validate, order, cut,
@@ -88,6 +89,7 @@ from holster_catalog.tmdb import (
     DiscoverSort,
     MediaType,
     Monetization,
+    OriginalLanguage,
     Provider,
     Title,
     TitleDetails,
@@ -151,7 +153,8 @@ class SearchArgs(BaseModel):
         default_factory=list,
         description=(
             "Mood/theme terms to exclude, e.g. 'nothing bleak' -> 'bleak'. "
-            "Singular noun form, same reason as keywords."
+            "Singular noun form, same reason as keywords. A language or "
+            "nationality to avoid goes here alone: 'not Korean' -> 'korean'."
         ),
     )
     genres: list[str] = Field(
@@ -174,6 +177,20 @@ class SearchArgs(BaseModel):
         description=(
             "Genres to exclude, e.g. 'not horror' -> 'horror', from the valid "
             "genre lists given below."
+        ),
+    )
+    # This description's length and wording move other fields' answers, monetization
+    # after a rent turn most of all.
+    original_languages: list[OriginalLanguage] = Field(
+        default_factory=list,
+        description=(
+            "The languages the titles were made in, only when the request names "
+            "one, or a country or film industry one language identifies: "
+            "'Korean horror' -> 'ko', 'Bollywood' -> 'hi', 'Cantonese' or 'Hong "
+            "Kong' -> 'cn', 'Chinese' -> both 'zh' and 'cn'. Never a keyword "
+            "for it too. Empty when the word names a subject, a setting or a dub "
+            "instead: 'Korean War movies', 'set in Japan', 'dubbed in Spanish'. "
+            "'British', 'Irish' and 'Welsh' are keywords."
         ),
     )
     cast: list[str] = Field(
@@ -306,7 +323,11 @@ class SearchArgs(BaseModel):
     # TMDBClient's person and keyword caches — and results_page() takes a
     # search back from the browser through PageIntent, which this runs for too.
     # An over-long name is dropped rather than cut: cut short, it would match
-    # nothing anyway.
+    # nothing anyway. original_languages is left out: a code costs no lookup and
+    # discover_page() drops repeats. TMDB has no "except this language" filter,
+    # so "not in English" can arrive as every other code, which a cut would turn
+    # into a few arbitrary languages. ("Not Korean" is asked for as a
+    # without_keywords entry instead.)
     @field_validator(
         "keywords",
         "without_keywords",
@@ -354,6 +375,17 @@ class SearchArgs(BaseModel):
     def _popular_only_on_vote_count(self) -> SearchArgs:
         if self.popular and self.sort_by != "vote_count.desc":
             self.popular = False
+        return self
+
+    # On "a comedy, nothing French" the model sometimes excludes the comedy
+    # beside the French, and a genre both required and excluded matches no title.
+    @model_validator(mode="after")
+    def _wanted_genre_is_not_excluded(self) -> SearchArgs:
+        # Normalised as tmdb._genre_id normalises before its lookup.
+        wanted = {g.strip().casefold() for g in self.genres}
+        self.without_genres = [
+            g for g in self.without_genres if g.strip().casefold() not in wanted
+        ]
         return self
 
 
@@ -407,10 +439,10 @@ class CatalogToolError(Exception):
 # guesses: keywords, which the interpret call mostly infers
 # from tone, and a recent search's release-date window, whose bounds are this
 # code's rather than the user's. A keyword the user did type widens too: nothing
-# tells it from an inferred one. Genres, a year, a runtime, cast and crew never
-# widen: they say what the request is about, so padding two genuine matches
-# with three that miss buys a count and loses the answer. A search they leave
-# short shows what it found.
+# tells it from an inferred one. Genres, an original language, a year, a runtime,
+# cast and crew never widen: they say what the request is about, so padding two
+# genuine matches with three that miss buys a count and loses the answer. A
+# search they leave short shows what it found.
 # Also never in this list: watch_region and watch_providers, which are the
 # caller's own country and ticked services rather than anything the turn asked
 # for; and monetization, media_type and every exclusion, which are what it did
@@ -531,6 +563,7 @@ class DiscoverQuery(TypedDict):
     without_keywords: list[str] | None
     genres: list[str] | None
     without_genres: list[str] | None
+    original_languages: list[OriginalLanguage] | None
     max_runtime_minutes: int | None
     release_year_gte: int | None
     release_year_lte: int | None
@@ -573,6 +606,7 @@ def discover_kwargs(
         "without_keywords": args.without_keywords or None,
         "genres": args.genres or None,
         "without_genres": args.without_genres or None,
+        "original_languages": args.original_languages or None,
         "max_runtime_minutes": args.max_runtime_minutes,
         "release_year_gte": args.release_year_gte,
         "release_year_lte": args.release_year_lte,
@@ -1594,7 +1628,7 @@ async def find_candidates(
     ``PAGING_BUDGET_SECONDS`` when a rung can fire, so depth cannot leave the
     rungs no clock. ``Candidates.relaxed`` records what was dropped. The
     user's services, region and exclusions are never in the ladder, nor are
-    genres, a year, a runtime, cast or crew.
+    genres, an original language, a year, a runtime, cast or crew.
 
     Rungs accumulate — a wider query's rows are appended to the narrower
     query's, never substituted for them — so the titles that matched exactly
@@ -2073,9 +2107,10 @@ _INTERPRET_SYSTEM_PROMPT = PromptTemplate.from_template(
     + (
         "You turn a request for a movie or TV show into search parameters for a "
         "streaming catalog. Extract media type, mood/theme keywords, genres, "
-        "exclusions, a runtime ceiling, a year range, cast/crew names, and how "
-        "many results to return. 'New' and 'recent', with no year named, set "
-        "recent, never a year range: the search picks the window. 'This year' "
+        "original languages, exclusions, a runtime ceiling, a year range, "
+        "cast/crew names, and how many results to return. 'New' and "
+        "'recent', with no year named, set recent, never a year range: the "
+        "search picks the window. 'This year' "
         "and 'last year' set a year range, read against today's date, given "
         "after these instructions: 'this year' is the current year alone, "
         "'last year' the previous year alone. Asked for the best of new, recent "

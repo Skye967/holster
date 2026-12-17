@@ -416,6 +416,17 @@ def test_the_holiday_row_sends_its_keyword_id_with_no_lookup() -> None:
         assert params["with_keywords"] == "207317"
 
 
+@pytest.mark.parametrize("row_id", ["korean-dramas", "anime-series", "world-cinema"])
+def test_a_world_row_sends_its_languages(row_id: str) -> None:
+    row = next(r for r in PICK_POOL if r.id == row_id)
+    fake = FakeTMDB()
+
+    cards(fake, row_id)
+
+    params = fake.params_for(f"/discover/{row.media_type}")
+    assert params["with_original_language"] == "|".join(row.original_languages)
+
+
 # --- the pick ---------------------------------------------------------------
 
 
