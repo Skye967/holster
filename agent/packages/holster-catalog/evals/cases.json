@@ -33,7 +33,7 @@
     "id": "named-genre-sets-genres",
     "message": "a horror movie",
     "tool": "search_catalog",
-    "args": {"media_type": "movie", "genres": ["horror"]}
+    "args": {"media_type": "movie", "genres": ["horror"], "original_languages": []}
   },
   {
     "id": "mood-word-is-not-a-genre",
@@ -196,6 +196,18 @@
     "args": {"monetization": "subscription"}
   },
   {
+    "id": "nationality-is-original-language",
+    "message": "the highest rated Korean horror movies",
+    "tool": "search_catalog",
+    "args": {
+      "media_type": "movie",
+      "genres": ["horror"],
+      "keywords": [],
+      "original_languages": ["ko"],
+      "sort_by": "vote_average.desc"
+    }
+  },
+  {
     "id": "best-is-vote-average",
     "message": "the highest rated war movies",
     "tool": "search_catalog",
@@ -288,6 +300,18 @@
     "message": "a comedy movie, nothing animated",
     "tool": "search_catalog",
     "args": {"media_type": "movie", "genres": ["comedy"], "without_genres": ["animation"]}
+  },
+  {
+    "id": "excluded-nationality-is-a-keyword",
+    "message": "a horror movie, but not Korean",
+    "tool": "search_catalog",
+    "args": {
+      "media_type": "movie",
+      "genres": ["horror"],
+      "without_genres": [],
+      "without_keywords": ["korean"],
+      "original_languages": []
+    }
   },
   {
     "id": "most-popular-sets-popular",

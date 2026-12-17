@@ -2,8 +2,8 @@
 
 A thin async wrapper over the parts of the TMDB API the agent needs: title
 search, ``discover`` (the workhorse — filter by streaming service, region,
-runtime, year, genre, cast, crew, keywords), and per-title streaming
-availability.
+runtime, year, genre, original language, cast, crew, keywords), and per-title
+streaming availability.
 
 What this module holds onto that the rest of the agent must not have to think
 about:
@@ -116,6 +116,67 @@ DiscoverSort = Literal["vote_count.desc", "vote_average.desc", "newest"]
 # nothing here makes it yet.
 Monetization = Literal["subscription", "rent"]
 SearchKind = Literal["person", "keyword"]
+# The original languages a search can ask for: those with at least nine movies
+# and shows between them on Netflix, Prime Video, Hulu, Disney Plus, HBO Max,
+# Peacock and Apple TV in the US (TMDB provider ids 8, 9, 15, 337, 1899, 386 and
+# 350), counted by /discover with_original_language, 2026-12. ISO 639-1 codes, except
+# that TMDB files Cantonese under "cn", apart from "zh". The cost of leaving one out:
+# the model can only answer with a code listed here, so asked for "Swahili movies" it
+# picks another language's.
+OriginalLanguage = Literal[
+    "af",  # Afrikaans
+    "ar",  # Arabic
+    "bg",  # Bulgarian
+    "bn",  # Bengali
+    "ca",  # Catalan
+    "cn",  # Cantonese
+    "cs",  # Czech
+    "da",  # Danish
+    "de",  # German
+    "el",  # Greek
+    "en",  # English
+    "es",  # Spanish
+    "et",  # Estonian
+    "fa",  # Persian
+    "fi",  # Finnish
+    "fr",  # French
+    "gu",  # Gujarati
+    "he",  # Hebrew
+    "hi",  # Hindi
+    "hr",  # Croatian
+    "hu",  # Hungarian
+    "id",  # Indonesian
+    "is",  # Icelandic
+    "it",  # Italian
+    "ja",  # Japanese
+    "ka",  # Georgian
+    "kn",  # Kannada
+    "ko",  # Korean
+    "ml",  # Malayalam
+    "mr",  # Marathi
+    "ms",  # Malay
+    "nl",  # Dutch
+    "no",  # Norwegian
+    "pa",  # Punjabi
+    "pl",  # Polish
+    "pt",  # Portuguese
+    "ro",  # Romanian
+    "ru",  # Russian
+    "sh",  # Serbo-Croatian
+    "sk",  # Slovak
+    "sr",  # Serbian
+    "sv",  # Swedish
+    "ta",  # Tamil
+    "te",  # Telugu
+    "th",  # Thai
+    "tl",  # Tagalog
+    "tr",  # Turkish
+    "uk",  # Ukrainian
+    "vi",  # Vietnamese
+    "yo",  # Yoruba
+    "zh",  # Chinese
+    "zu",  # Zulu
+]
 
 # From /genre/movie/list and /genre/tv/list, 2026-09. Frozen rather than fetched:
 # the list is stable reference data, and hardcoding keeps genre resolution a pure
@@ -670,6 +731,7 @@ class TMDBClient:
         without_keywords: list[str] | None = None,
         genres: list[str] | None = None,
         without_genres: list[str] | None = None,
+        original_languages: list[OriginalLanguage] | None = None,
         max_runtime_minutes: int | None = None,
         release_year_gte: int | None = None,
         release_year_lte: int | None = None,
@@ -685,7 +747,8 @@ class TMDBClient:
 
         Names for cast, crew and keywords are resolved to IDs; an unresolvable
         name is dropped with a warning rather than failing the call. Genres are
-        matched against the frozen table for ``media_type``. ``watch_providers``
+        matched against the frozen table for ``media_type``. A title in any of
+        ``original_languages`` matches. ``watch_providers``
         follows the same "omit for none" convention as the other optional
         filters: pass ``None`` (the default) to skip provider filtering
         entirely; an explicit empty list raises ``ValueError`` rather than
@@ -810,6 +873,13 @@ class TMDBClient:
             params["with_keywords"] = "|".join(str(int(i)) for i in keyword_ids)
         _genres_into(params, "with_genres", genres, media_type)
         _genres_into(params, "without_genres", without_genres, media_type)
+        if original_languages:
+            # TMDB's docs give no "|" for this parameter, but it reads one as OR:
+            # "fr|es|de" returned all three on one page. Deduped because a
+            # browser's copy of a search can repeat a code.
+            params["with_original_language"] = "|".join(
+                dict.fromkeys(original_languages)
+            )
 
         if max_runtime_minutes is not None:
             if max_runtime_minutes <= 0:
@@ -851,6 +921,7 @@ class TMDBClient:
         without_keywords: list[str] | None = None,
         genres: list[str] | None = None,
         without_genres: list[str] | None = None,
+        original_languages: list[OriginalLanguage] | None = None,
         max_runtime_minutes: int | None = None,
         release_year_gte: int | None = None,
         release_year_lte: int | None = None,
@@ -870,6 +941,7 @@ class TMDBClient:
             without_keywords=without_keywords,
             genres=genres,
             without_genres=without_genres,
+            original_languages=original_languages,
             max_runtime_minutes=max_runtime_minutes,
             release_year_gte=release_year_gte,
             release_year_lte=release_year_lte,

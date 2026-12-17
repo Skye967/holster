@@ -36,6 +36,7 @@ from holster_catalog.tmdb import (
     DiscoverPage,
     DiscoverSort,
     MediaType,
+    OriginalLanguage,
     Title,
     TMDBClient,
     _recall,
@@ -97,6 +98,7 @@ class Row:
     media_type: MediaType
     genres: tuple[str, ...] = ()
     without_genres: tuple[str, ...] = ()
+    original_languages: tuple[OriginalLanguage, ...] = ()
     # TMDB keyword ids, not names: a name is looked up by text search, and a
     # lookup that came back empty or with another keyword first would change
     # what the row is.
@@ -250,6 +252,30 @@ PICK_POOL: tuple[Row, ...] = (
         "tv",
         release_year_gte=1990,
         release_year_lte=1999,
+        shuffled=True,
+    ),
+    Row(
+        "korean-dramas",
+        "Korean dramas",
+        "tv",
+        genres=("drama",),
+        original_languages=("ko",),
+        shuffled=True,
+    ),
+    Row(
+        "anime-series",
+        "Anime series",
+        "tv",
+        genres=("animation",),
+        original_languages=("ja",),
+        shuffled=True,
+    ),
+    # A list because TMDB has no "any language but English" filter.
+    Row(
+        "world-cinema",
+        "World cinema",
+        "movie",
+        original_languages=("fr", "es", "de", "it", "ja", "ko", "zh", "hi", "pt", "sv"),
         shuffled=True,
     ),
 )
@@ -464,6 +490,7 @@ async def _discover(
         keyword_ids=list(row.keyword_ids) or None,
         genres=list(row.genres) or None,
         without_genres=list(row.without_genres) or None,
+        original_languages=list(row.original_languages) or None,
         release_year_gte=row.release_year_gte,
         release_year_lte=row.release_year_lte,
         released_since=(

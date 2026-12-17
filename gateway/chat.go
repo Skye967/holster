@@ -1679,14 +1679,15 @@ type agentChatRequest struct {
 // Deliberately omits sort_by, popular and limit: interpretingLine() is a
 // comprehension check on *what* the user asked for, not *how* the search
 // runs — the user already knows how many results they asked for and doesn't
-// need it read back. Title is the one field here that changes which line gets
-// built at all rather than adding a clause to it — a named-title turn skips
-// discover() entirely on the agent side. Every other SearchArgs field is
-// here, except reply, which is not a search parameter and arrives as its own
-// event. An omitted field silently vanishes on decode (json.Unmarshal drops
-// unknown keys), so if you add a field to SearchArgs that should show up in
-// the interpreting line, it must be added here too — nothing else catches the
-// gap.
+// need it read back. original_languages is *what* was asked for and is not
+// decoded either, so the line for "Korean horror" names only the horror.
+// Title is the one field here that changes which line gets built at all
+// rather than adding a clause to it — a named-title turn skips discover()
+// entirely on the agent side. Every other SearchArgs field is here, except
+// reply, which is not a search parameter and arrives as its own event. An
+// omitted field silently vanishes on decode (json.Unmarshal drops unknown
+// keys), so if you add a field to SearchArgs that should show up in the
+// interpreting line, it must be added here too — nothing else catches the gap.
 type agentIntent struct {
 	MediaType         string   `json:"media_type"`
 	Title             string   `json:"title"`
