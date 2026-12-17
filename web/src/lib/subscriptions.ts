@@ -8,9 +8,9 @@ import type { Session } from "@/lib/session"
 
 // Derived, not stored — no flag of its own. A guest's answer is its
 // cookie (lib/guest.ts); an account's is its rows. Getting the account branch
-// wrong fails safe — gatewayFetch throws GatewaySessionExpiredError, caught
-// below and treated the same as any other failure, so a mistake here would
-// silently skip a nudge, not crash or leak data.
+// wrong fails safe — gatewayFetch throws, caught below and treated the same as
+// any other failure, so a mistake here would log an error and skip a nudge, not
+// crash or leak data.
 export async function needsOnboarding(
   session: Pick<Session, "getToken" | "guestProviders">,
 ): Promise<boolean> {
@@ -55,10 +55,11 @@ async function accountNeedsOnboarding(getToken: GetToken): Promise<boolean> {
       ),
       GATEWAY_CALL_TIMEOUT_MS,
     )
-    if (!res.ok) return false
+    if (!res.ok) throw new Error(`status ${res.status}`)
     const ids: number[] = await res.json()
     return ids.length === 0
-  } catch {
+  } catch (err) {
+    console.error("onboarding check failed", err)
     return false
   }
 }

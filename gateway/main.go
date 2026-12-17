@@ -33,9 +33,11 @@ const (
 	ctxCorrelationID
 )
 
-// Clock skew allowed on exp and nbf. Clerk session tokens live 60s, so this
-// stays well under a full lifetime.
-const clockLeeway = 5 * time.Second
+// Clock skew allowed on exp and nbf. Must exceed the 5s that Clerk's SDK allows
+// by default (clockSkewInMs): the web server forwards a session token Clerk has
+// already accepted, and one near that limit would otherwise expire on the way
+// here. Clerk session tokens live 60s, so this stays well under a full lifetime.
+const clockLeeway = 10 * time.Second
 
 // Ceiling on a small DB operation: the provisioning upsert here, chat.go's
 // conversation load/save, results.go's accountScope, providers.go's cache write
@@ -48,7 +50,8 @@ type Claims struct {
 	// Origin the token was issued to. Clerk's defence against a token minted
 	// for one frontend being replayed against another.
 	Azp string `json:"azp"`
-	// Added by the gateway JWT template. Required: the Clerk instance is
+	// A custom claim, set in the Clerk dashboard on both the "gateway" JWT
+	// template and the session token. Required: the Clerk instance is
 	// configured for email sign-up, so a token without one is malformed rather
 	// than a legitimate account. Not a schema constraint — an absent claim
 	// unmarshals to "", which users.email NOT NULL would accept.
@@ -370,8 +373,7 @@ func (h *Handler) verifyToken(tokenString string) (*Claims, error) {
 
 	// Authorization before payload adequacy: a token minted for an origin we do
 	// not allow must report unauthorized_party, not a missing-claim reason it
-	// would also fail on. Backend-API tokens carry neither azp nor the template's
-	// email, and they are the case this ordering exists for.
+	// would also fail on.
 	//
 	// Clerk's docs allow skipping this when azp is absent. We don't: tokens
 	// minted through the Backend API carry no azp, and those are not sessions.
