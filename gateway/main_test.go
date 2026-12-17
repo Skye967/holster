@@ -270,6 +270,9 @@ func TestRejectionReasons(t *testing.T) {
 	noSub.Subject = ""
 	badAzp := validClaims()
 	badAzp.Azp = "https://evil.example.com"
+	badAzpNoEmail := validClaims()
+	badAzpNoEmail.Azp = "https://evil.example.com"
+	badAzpNoEmail.Email = ""
 	expired := validClaims()
 	expired.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Hour))
 
@@ -280,6 +283,7 @@ func TestRejectionReasons(t *testing.T) {
 	}{
 		{"empty sub", noSub, errNoSubject},
 		{"wrong azp", badAzp, errUnauthorizedParty},
+		{"wrong azp and no email", badAzpNoEmail, errUnauthorizedParty},
 		{"expired", expired, jwt.ErrTokenExpired},
 	}
 	for _, c := range cases {
@@ -296,6 +300,25 @@ func TestRejectionReasons(t *testing.T) {
 	}
 	if _, err := h.verifyToken(signed); !errors.Is(err, errNoKID) {
 		t.Errorf("no kid: err = %v, want errors.Is(_, errNoKID)", err)
+	}
+}
+
+// The web server forwards tokens Clerk accepts up to 5s past exp, so the gateway
+// must accept those with time to spare, and still refuse one well past it.
+func TestExpiryLeeway(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	h := newTestHandler(t, key, "kid_A")
+
+	justExpired := validClaims()
+	justExpired.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-7 * time.Second))
+	if _, err := h.verifyToken(mint(t, "kid_A", key, justExpired)); err != nil {
+		t.Errorf("7s past exp: err = %v, want nil", err)
+	}
+
+	longExpired := validClaims()
+	longExpired.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-15 * time.Second))
+	if _, err := h.verifyToken(mint(t, "kid_A", key, longExpired)); !errors.Is(err, jwt.ErrTokenExpired) {
+		t.Errorf("15s past exp: err = %v, want errors.Is(_, %v)", err, jwt.ErrTokenExpired)
 	}
 }
 

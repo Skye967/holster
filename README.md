@@ -53,8 +53,10 @@ Then open <http://localhost:3000>.
 [`.env.example`](.env.example) says where each value comes from. Two steps are easy to
 miss:
 
-- **Clerk JWT template.** Signed-in requests need a template named `gateway` with these
-  claims: `{"aud": "holster-gateway", "email": "{{user.primary_email_address}}"}`.
+- **Clerk token claims.** In the dashboard of each Clerk instance you use, set these
+  claims in two places: a JWT template named `gateway`, for the browser's requests, and
+  the session token, for the web server's:
+  `{"aud": "holster-gateway", "email": "{{user.primary_email_address}}"}`.
 - **Webhook secret.** The gateway won't start on the placeholder. Clerk can't reach
   localhost, so any well-formed value works there: run
   `echo "whsec_$(openssl rand -base64 32)"`.

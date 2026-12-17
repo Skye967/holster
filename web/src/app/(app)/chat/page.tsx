@@ -23,6 +23,7 @@ export default async function ChatIndexPage() {
   try {
     conversations = await fetchConversations(getToken)
   } catch (err) {
+    console.error("conversation list load failed", err)
     return (
       <ChatListUnavailableNotice
         sessionExpired={err instanceof GatewaySessionExpiredError}
