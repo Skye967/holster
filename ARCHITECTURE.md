@@ -74,15 +74,18 @@ tools. A manipulated overview can sway the ranking, win a bad blurb or make the 
 but a card's title, year and availability always come from TMDB.
 
 **Across turns**, history (earlier messages, replies and titles shown) reaches the
-interpret and rank calls, and the interpret call can act on it. It is text only, never
-tool results, so old overviews do not come back. The fixed menu is the bound: history can
-choose which declared tool runs, its arguments and the reply text, never where a request
-goes.
+interpret and rank calls, and the interpret call can act on it. What a model reads of it
+is text only, never tool results, so old overviews do not come back. An assistant turn
+that asked a clarifying question also carries the question's type, one of a fixed list;
+code reads it to count the questions asked in a row (at most three, each a different
+type), and no model is sent it. The fixed menu is the bound: history can choose which
+declared tool runs, its arguments and the reply text, never where a request goes.
 
 **Where this is held:**
 
 - Text-only history: `Turn` in `holster_catalog/turn.py` and `historyTurn` in
-  `gateway/chat.go`.
+  `gateway/chat.go`; `_history_messages` in `holster_catalog/graph.py` sends a model
+  each turn's text alone.
 - Two calls: the edges `build_turn` wires in `holster_catalog/graph.py`. `MODEL_NODES`
   names the nodes that count. The composer runs only when no rank call did.
 - Tools on the first call only: those edges, plus `rank_node` and `google_composer`,
@@ -315,11 +318,13 @@ title_verdicts            user_id, tmdb_id, media_type,
 conversations             user_id, title, created_at
 
 messages                  conversation_id, role, content, title_refs,
-                          created_at, seq
+                          question, created_at, seq
                           title_refs is the tmdb_id/media_type pairs shown in
                           an assistant turn's picks, null otherwise, and is
                           what an account's already-shown set is read back
-                          from on every message. seq (an identity column) is
+                          from on every message. question is the type of
+                          clarifying question an assistant turn asked, null
+                          otherwise. seq (an identity column) is
                           read order — a turn's user and assistant row share
                           one created_at
 ```

@@ -34,7 +34,7 @@ from pydantic import (
     model_validator,
 )
 
-from holster_catalog.catalog_tool import CATALOG_TOOLS, CatalogToolError
+from holster_catalog.catalog_tool import CATALOG_TOOLS, CatalogToolError, QuestionType
 from holster_catalog.graph import TurnContext, interpret_node
 from holster_catalog.testing import FakeTMDB
 from holster_catalog.tmdb import MediaType, TMDBClient, is_genre_resolved
@@ -63,6 +63,16 @@ TOOLS = {_tool_name(t): t for t in CATALOG_TOOLS}
 FREE_TEXT = frozenset({"reply", "text"})
 
 
+class _CaseTurn(Turn):
+    # forbid, like Case's own: Turn itself ignores extra keys, so a misspelt
+    # "question" would otherwise drop the run the case is about. question is
+    # narrowed from Turn's plain str to QuestionType for the same reason: a
+    # misspelt type fails --check.
+    model_config = ConfigDict(extra="forbid")
+
+    question: QuestionType | None = None
+
+
 class Case(BaseModel):
     # forbid, so a misspelt key fails --check instead of dropping the context
     # the case is about.
@@ -70,7 +80,7 @@ class Case(BaseModel):
 
     id: str
     message: str
-    history: list[Turn] = Field(default_factory=list)
+    history: list[_CaseTurn] = Field(default_factory=list)
     tool: str
     # A subset of the tool's fields: only the ones the case is about.
     args: dict[str, Any]
@@ -194,7 +204,7 @@ async def _run(cases: list[Case], model: BaseChatModel, client: TMDBClient) -> N
         next_start = loop.time() + PACE_SECONDS
         try:
             state = await interpret(
-                {"message": case.message, "history": case.history}, runtime
+                {"message": case.message, "history": [*case.history]}, runtime
             )
         # A failed request, such as a rate limit or a timeout, is left out of the
         # score. A reply that picks no tool, several, an undeclared one, or arguments

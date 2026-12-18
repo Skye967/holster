@@ -39,12 +39,13 @@ Event shapes on the wire (one JSON object per line):
                                           result exists, so it is never stored
                                           as the turn's assistant text (see
                                           gateway/chat.go's runTurn)
-    {"type": "message", "text": str}   -- a plain reply with no candidates
-                                           (no subscriptions, capability
-                                           question, clarifying question, a
-                                           chat or off-topic reply, a named
-                                           title that didn't resolve, or
-                                           nothing found)
+    {"type": "message", "text": str, "question"?: str}
+        -- a plain reply with no candidates (no subscriptions, capability
+           question, clarifying question, a chat or off-topic reply, a named
+           title that didn't resolve, or nothing found)
+        -- question is on a clarifying question alone: which type it asked,
+           sent back as that Turn's question (gateway/chat.go's
+           historyTurn.Question)
     {"type": "error", "reason": str}   -- one of a fixed set, see _error_reason
     {"type": "done"}
 
@@ -208,7 +209,9 @@ def _wire(event: TurnEvent | Outcome) -> dict[str, Any]:
             "note": event.note,
             "picks": event.picks,
         }
-    return {"type": "message", "text": event.text}
+    if event.question is None:
+        return {"type": "message", "text": event.text}
+    return {"type": "message", "text": event.text, "question": event.question}
 
 
 async def stream_chat(

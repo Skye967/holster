@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from holster_catalog.catalog_tool import (
     LookUpArgs,
+    QuestionType,
     RelaxedConstraint,
     SearchArgs,
     _relaxed_note,
@@ -34,12 +35,19 @@ if TYPE_CHECKING:
 
 
 class Turn(BaseModel):
-    """One earlier message of the conversation. Text only, never a replayed tool
-    call: a field for one would let an earlier turn's tool results, TMDB
-    overviews included, reach the interpret call, which picks the action."""
+    """One earlier message of the conversation. What a model reads of it is the
+    text alone, never a replayed tool call: a field for one would let an earlier
+    turn's tool results, TMDB overviews included, reach the interpret call,
+    which picks the action."""
 
     role: Literal["user", "assistant"]
     text: str
+    # The QuestionType an assistant turn's clarifying question asked; None on
+    # every other turn. graph.py's _asked_questions counts the run from it.
+    # A plain str, so a type retired later still loads from stored history
+    # rather than failing the request: code compares and counts it, and no
+    # prompt carries it.
+    question: str | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +84,9 @@ class Message:
     """A turn that answers in words. text is never empty."""
 
     text: str
+    # What a clarifying question asked, for the caller to store on the turn
+    # and send back as Turn.question; None for any other answer.
+    question: QuestionType | None = None
 
 
 Outcome = Results | Message
@@ -89,7 +100,7 @@ def outcome_of(state: TurnState) -> Outcome:
     that is none of these raises KeyError: no run ends that way, and the caller
     reports it as a failed turn."""
     if "text" in state:
-        return Message(state["text"])
+        return Message(state["text"], state.get("question"))
     if "result" in state:
         result = state["result"]
         note = _relaxed_note(result.relaxed, result.exact_matches, len(result.picks))

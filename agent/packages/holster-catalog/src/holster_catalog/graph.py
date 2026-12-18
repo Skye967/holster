@@ -13,7 +13,9 @@ can pick an action. That is the graph's shape rather than a check at run time:
 there is no loop to stop, and rank binds a response schema and no tools.
 
 Nothing executes a tool: the model fills one declared schema and the router
-reads which. turn.py's outcome_of reads the turn's answer off the final state.
+reads which; interpret_node's docstring names the one case where code replaces
+the model's pick. turn.py's outcome_of reads the turn's answer off the final
+state.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from random import Random
 from typing import Any, Protocol, TypedDict, cast
 
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
@@ -49,6 +52,7 @@ from holster_catalog.catalog_tool import (
     Composer,
     LookUpArgs,
     OutcomeCause,
+    QuestionType,
     RankResult,
     SearchArgs,
     TitleRef,
@@ -64,6 +68,7 @@ from holster_catalog.catalog_tool import (
     find_candidates,
     finish_search,
     lookup_title,
+    pick_question,
 )
 from holster_catalog.tmdb import TMDBClient
 from holster_catalog.turn import Intent, Opener, Turn
@@ -135,8 +140,11 @@ class TurnState(TypedDict, total=False):
     message: str
     # Oldest first, the current message not included.
     history: list[Turn]
-    # interpret: the one declared schema the model filled.
+    # interpret: the one declared schema the model filled, or the search the
+    # question cap puts in place of a clarifying answer.
     intent: SearchArgs | LookUpArgs | AnswerArgs
+    # interpret, only when the answer is a clarifying question: what it asked.
+    question: QuestionType
     # search, and rank and finish when there were candidates.
     found: Candidates
     ranked: RankResult
@@ -178,6 +186,20 @@ def _history_messages(history: Sequence[Turn]) -> list[AnyMessage]:
     ]
 
 
+def _asked_questions(history: Sequence[Turn]) -> list[str]:
+    """The run of clarifying questions the conversation ends on, oldest first:
+    the question on each assistant turn back from the newest, stopping at the
+    first that asked none."""
+    asked: list[str] = []
+    for turn in reversed(history):
+        if turn.role != "assistant":
+            continue
+        if turn.question is None:
+            break
+        asked.append(turn.question)
+    return asked[::-1]
+
+
 def _narrate(runtime: Runtime[TurnContext], args: SearchArgs | LookUpArgs) -> None:
     """The opener, then the intent the gateway templates its interpreting line
     from, both before any TMDB call. The opener goes first because it is prose
@@ -192,13 +214,24 @@ def _narrate(runtime: Runtime[TurnContext], args: SearchArgs | LookUpArgs) -> No
 
 def interpret_node(model: BaseChatModel) -> _ModelNode:
     """The interpret call around ``model``: the interpret prompt, the three
-    declared tools and tool_choice="any"."""
+    declared tools and tool_choice="any".
+
+    The prompt tells the model which topic a clarifying question asks about,
+    and once MAX_QUESTIONS have been asked in a row, to ask no more. The cap is
+    held here rather than trusted to the prompt: a clarifying answer past it
+    becomes a movie search with no other fields, on the default sort.
+
+    It holds only against the kind the model gives: a question filed as a chat
+    or capability answer carries no question type, so it ends the run rather
+    than counting toward it. Code cannot tell whether a chat answer asks
+    something, and a real chat answer should end a run."""
     bound = model.bind_tools(CATALOG_TOOLS, tool_choice="any")
     interpreter = bound | PydanticToolsParser(tools=[*CATALOG_TOOLS])
 
     async def interpret(state: TurnState, runtime: Runtime[TurnContext]) -> TurnState:
         names = runtime.context.watch_provider_names
-        system = _interpret_system_message(names, today=date.today())
+        question, line = pick_question(_asked_questions(state["history"]), rng=Random())
+        system = _interpret_system_message(names, today=date.today(), question=line)
         messages = [
             system,
             *_history_messages(state["history"]),
@@ -210,6 +243,18 @@ def interpret_node(model: BaseChatModel) -> _ModelNode:
         if len(picked) != 1:
             raise CatalogToolError("interpret call did not pick exactly one tool")
         args = picked[0]
+        if isinstance(args, AnswerArgs) and args.kind == "clarifying":
+            if question is None:
+                # The model was told to search on what the user said and asked
+                # instead, so no field was read from the message; with no
+                # second call, nothing can be. Movies because media_type is
+                # required.
+                args = SearchArgs(media_type="movie")
+            else:
+                # A blank one is answered from the capability template, which
+                # still asks, so it counts; the picked topic goes unasked but
+                # is used up.
+                return {"intent": args, "question": question}
         # An answer narrates nothing: its reply is the answer itself, and an
         # interpreting line above it would announce a search that never runs.
         if not isinstance(args, AnswerArgs):

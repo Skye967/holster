@@ -5,6 +5,34 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.13.0 - 2026-12-18
+
+### Added
+
+- `Turn.question`: the type of clarifying question an assistant turn asked, `None`
+  on every other turn. A caller that stores a turn sends it back in history; the
+  graph counts the questions the conversation ends on from it. A plain string, so a
+  type later retired still loads.
+- `Message.question`: the type a clarifying answer asked, one of `genre`, `mood`,
+  `new_or_classic`, `decade`, `setting` or `interest`; `None` for any other answer.
+- `TurnState.question`: the same type, written by the interpret node on a clarifying
+  answer alone.
+
+### Changed
+
+- A message with nothing to search on gets a clarifying question up to three times in
+  a row, each about a topic the code picks and the run has not asked: a genre, a
+  mood, new or a classic, a throwback decade (the 1980s, 1990s, 2000s or 2010s, picked
+  at random), a setting or a subject. A fourth vague message is searched; if the model
+  asks again anyway, a movie search with no other fields runs in its place. Before, a
+  second vague message was searched. The cap counts `Turn.question` on the history a
+  caller sends back, so a caller that drops it gets no cap: ship the caller's change
+  with or before this version.
+- "Classic" with no year reads as 2009 or earlier, and a yes to a throwback as that
+  decade.
+- The note above a widened search and the nothing-found sentence call dropped
+  keywords "the theme", where they said "the mood".
+
 ## 0.12.0 - 2026-12-17
 
 ### Added

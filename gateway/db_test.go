@@ -1428,10 +1428,10 @@ func TestSaveMessagesCreatesConversationOnFirstUseThenAppends(t *testing.T) {
 	newTestUser(t, pool, ctx, id)
 	convID := uuid.NewString()
 
-	if _, err := save(ctx, id, convID, "a heist movie", "Suggested: Heat", nil); err != nil {
+	if _, err := save(ctx, id, convID, "a heist movie", "Suggested: Heat", "", nil); err != nil {
 		t.Fatalf("first save: %v", err)
 	}
-	if _, err := save(ctx, id, convID, "something shorter", "Suggested: Ronin", nil); err != nil {
+	if _, err := save(ctx, id, convID, "something shorter", "Suggested: Ronin", "", nil); err != nil {
 		t.Fatalf("second save: %v", err)
 	}
 
@@ -1454,6 +1454,50 @@ func TestSaveMessagesCreatesConversationOnFirstUseThenAppends(t *testing.T) {
 	}
 }
 
+// TestSavedQuestionTypeComesBackInHistory proves the clarifying question's
+// type survives the round trip through messages.question, on the assistant
+// row only, and that a turn which asked nothing stores null rather than "".
+func TestSavedQuestionTypeComesBackInHistory(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	save := saveMessages(pool)
+	load := loadConversation(pool)
+
+	const id = "conv_question_test"
+	newTestUser(t, pool, ctx, id)
+	convID := uuid.NewString()
+
+	if _, err := save(ctx, id, convID, "idk", "Comedy, thriller or sci-fi?", "genre", nil); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	if _, err := save(ctx, id, convID, "space", "Suggested: Alien", "", nil); err != nil {
+		t.Fatalf("second save: %v", err)
+	}
+
+	history, _, err := load(ctx, id, convID)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := []historyTurn{
+		{Role: "user", Text: "idk"},
+		{Role: "assistant", Text: "Comedy, thriller or sci-fi?", Question: "genre"},
+		{Role: "user", Text: "space"},
+		{Role: "assistant", Text: "Suggested: Alien"},
+	}
+	if !slices.Equal(history, want) {
+		t.Errorf("history = %+v, want %+v", history, want)
+	}
+
+	var nulls int
+	if err := pool.QueryRow(ctx,
+		`select count(*) from messages where conversation_id = $1 and question is null`, convID).Scan(&nulls); err != nil {
+		t.Fatal(err)
+	}
+	if nulls != 3 {
+		t.Errorf("rows with a null question = %d, want 3", nulls)
+	}
+}
+
 // TestSaveMessagesCreatesConversationWithDerivedTitle proves the create side
 // of saveMessages' on-conflict insert sets title from the first message
 // — generated from the first exchange, once, and stored.
@@ -1466,7 +1510,7 @@ func TestSaveMessagesCreatesConversationWithDerivedTitle(t *testing.T) {
 	newTestUser(t, pool, ctx, id)
 	convID := uuid.NewString()
 
-	if _, err := save(ctx, id, convID, "a heist movie set in Tokyo", "Suggested: Heat", nil); err != nil {
+	if _, err := save(ctx, id, convID, "a heist movie set in Tokyo", "Suggested: Heat", "", nil); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 
@@ -1493,10 +1537,10 @@ func TestSaveMessagesSecondCallDoesNotOverwriteTitle(t *testing.T) {
 	newTestUser(t, pool, ctx, id)
 	convID := uuid.NewString()
 
-	if _, err := save(ctx, id, convID, "first message", "reply one", nil); err != nil {
+	if _, err := save(ctx, id, convID, "first message", "reply one", "", nil); err != nil {
 		t.Fatalf("first save: %v", err)
 	}
-	if _, err := save(ctx, id, convID, "second message", "reply two", nil); err != nil {
+	if _, err := save(ctx, id, convID, "second message", "reply two", "", nil); err != nil {
 		t.Fatalf("second save: %v", err)
 	}
 
@@ -1524,7 +1568,7 @@ func TestSaveMessagesPersistsTitleRefsOnAssistantRowOnly(t *testing.T) {
 	convID := uuid.NewString()
 
 	refs := []agentTitleRef{{TMDBID: 550, MediaType: "movie"}, {TMDBID: 603, MediaType: "movie"}}
-	if _, err := save(ctx, id, convID, "a heist movie", "Suggested: Fight Club, The Matrix", refs); err != nil {
+	if _, err := save(ctx, id, convID, "a heist movie", "Suggested: Fight Club, The Matrix", "", refs); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 
@@ -1586,7 +1630,7 @@ func TestSaveMessagesConcurrentCallsSameNewIDConvergeOnOneRow(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = save(ctx, id, convID, fmt.Sprintf("q%d", i), fmt.Sprintf("a%d", i), nil)
+			_, errs[i] = save(ctx, id, convID, fmt.Sprintf("q%d", i), fmt.Sprintf("a%d", i), "", nil)
 		}(i)
 	}
 	wg.Wait()
@@ -1630,7 +1674,7 @@ func TestSaveMessagesReportsWhetherItCreatedTheConversation(t *testing.T) {
 	newTestUser(t, pool, ctx, id)
 	convID := uuid.NewString()
 
-	created, err := save(ctx, id, convID, "a heist movie", "Suggested: Heat", nil)
+	created, err := save(ctx, id, convID, "a heist movie", "Suggested: Heat", "", nil)
 	if err != nil {
 		t.Fatalf("first save: %v", err)
 	}
@@ -1638,7 +1682,7 @@ func TestSaveMessagesReportsWhetherItCreatedTheConversation(t *testing.T) {
 		t.Error("created = false, want true for a brand-new conversation id")
 	}
 
-	created, err = save(ctx, id, convID, "something shorter", "Suggested: Ronin", nil)
+	created, err = save(ctx, id, convID, "something shorter", "Suggested: Ronin", "", nil)
 	if err != nil {
 		t.Fatalf("second save: %v", err)
 	}
@@ -1727,7 +1771,7 @@ func TestSaveMessagesRejectsForeignConversationIDAtTheAppLevel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := save(ctx, uB, convA, "intrusion", "should never be saved", nil)
+	_, err := save(ctx, uB, convA, "intrusion", "should never be saved", "", nil)
 	if !errors.Is(err, errConversationNotWritable) {
 		t.Errorf("save(uB, convA, ...) err = %v, want errConversationNotWritable", err)
 	}

@@ -118,7 +118,7 @@ low-vote title reaches the tail rather than the top. The rating sort
 carries `MIN_VOTE_COUNT_TOP_RATED` (50 votes for a movie, 100 for a show), without which
 a handful of perfect scores would lead it, and `newest` carries `MIN_VOTE_COUNT_NEWEST` (10), which keeps last
 week's releases and drops titles with almost no votes. Multiple cast or
-crew names mean *all* of them; multiple mood keywords mean *any*, because TMDB's tag
+crew names mean *all* of them; multiple keywords mean *any*, because TMDB's tag
 data is far too sparse to survive an AND. Several original languages or origin
 countries mean *any* too.
 Subscription queries ask for `flatrate` only,
@@ -182,7 +182,8 @@ uv run python -c 'from holster_catalog import build_turn; from holster_catalog.t
 The first call — the interpret call — is offered three declared tools and must pick
 exactly one: `search_catalog`, `look_up_title`, or `answer`, for a capability,
 clarifying, chat or off-topic reply. Nothing executes a tool: the model fills that
-tool's schema and the graph routes on which one it filled. A search that found
+tool's schema and the graph routes on which one it filled; past the question cap,
+code swaps a clarifying answer for a search (see below). A search that found
 candidates then gets the second call — the rank call — with no tools and `RankResult` as
 its only answer. A lookup or an answer makes no rank call. A lookup answers with every
 title carrying that name — the film itself, and anything carrying it on, so "Star Wars"
@@ -212,7 +213,7 @@ a dozen; `MAX_DISCOVER_PAGES` is a runaway ceiling on that, not a policy. When p
 cannot fill the floor — TMDB out of rows, the page ceiling, or the paging budget spent —
 `find_candidates()` retries with soft constraints dropped in `RelaxedConstraint`'s
 order, recording what it dropped in `Candidates.relaxed` for the chat layer to explain.
-It widens what is usually the model's guess: the mood keywords the interpret call mostly
+It widens what is usually the model's guess: the keywords the interpret call mostly
 infers from tone, then a `recent` search's window. Never the user's services, region, or
 exclusions, and never genres, an original language, an origin country, a year, a
 runtime, cast or crew — they say what the request is about, so padding two genuine
@@ -363,8 +364,12 @@ a number as a limit. A blurb is exempt: only its title reaches history, in the g
 "Suggested: …" or "Suggested to rent or buy: …" line.
 
 `answer` has four kinds — `capability`, `clarifying`, `chat` for film and TV talk that
-wants no search ("is Heat any good?"), and `off_topic` for a decline. The kind never
-leaves the agent: every one ends the turn as the same `Message` outcome.
+wants no search ("is Heat any good?"), and `off_topic` for a decline. Short of the cap
+below, every one ends the turn as the same `Message` outcome. A clarifying one also carries the type of question it
+asked, which code picked before the call (`pick_question` in `catalog_tool.py`); the
+gateway stores it and sends it back in history, where it counts toward the cap of three
+in a row. Past the cap, the interpret node turns a clarifying answer into a movie search
+with no other fields, on the default sort.
 
 **A turn makes at most two model calls.** The graph's edges hold that for the calls inside
 it: no path passes through more than two of `MODEL_NODES`, whose comment says why two and

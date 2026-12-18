@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import date
@@ -29,10 +30,12 @@ from holster_catalog.catalog_tool import (
     CatalogToolError,
     ComposedReply,
     OutcomeCause,
+    QuestionType,
     TitleRef,
     TitleVerdict,
     _interpret_system_message,
     _relaxed_note,
+    pick_question,
 )
 from holster_catalog.graph import TurnContext, build_turn
 from holster_catalog.testing import (
@@ -74,11 +77,29 @@ class _FixedDate(date):
         return cls(_TODAY.year, _TODAY.month, _TODAY.day)
 
 
+_SEED = 0
+
+
 @pytest.fixture(autouse=True)
 def _fixed_today(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every turn's interpret prompt carries _TODAY, so a test comparing it
-    against _interpret_system_message(..., today=_TODAY) cannot race midnight."""
+    against _interpret_system_message(..., today=_TODAY) cannot race midnight.
+    Its question line is picked by a Random seeded with _SEED, so _system can
+    rebuild the same one."""
     monkeypatch.setattr(graph, "date", _FixedDate)
+    monkeypatch.setattr(graph, "Random", lambda: random.Random(_SEED))
+
+
+def _picked(asked: list[str]) -> tuple[QuestionType | None, str]:
+    """The question and prompt line a turn picks after the run `asked`, picked
+    as the fixture above picks it."""
+    return pick_question(asked, rng=random.Random(_SEED))
+
+
+def _system(names: list[str], asked: list[str] | None = None) -> str:
+    """The interpret system message a turn sends after the run `asked`."""
+    _, line = _picked(asked or [])
+    return _interpret_system_message(names, today=_TODAY, question=line).text
 
 
 @dataclass
@@ -139,7 +160,10 @@ def test_an_answer_is_the_models_own_words_for_one_call_and_no_search(
 
     events = asyncio.run(_collect(_Req(), fake_tmdb.client(), model, composer()))
 
-    assert events == [Message("Words the model wrote.")]
+    question = None
+    if kind == "clarifying":
+        question, _ = _picked([])
+    assert events == [Message("Words the model wrote.", question)]
     assert (len(model.calls), len(composer.calls)) == (1, 0)
     assert fake_tmdb.requests == []
 
@@ -157,6 +181,8 @@ def test_a_blank_answer_still_answers(kind: str) -> None:
 
     assert [type(e) for e in events] == [Message]
     assert "in the mood for" in events[0].text
+    question = _picked([])[0] if kind == "clarifying" else None
+    assert events[0].question == question
 
 
 def test_capability_question_short_circuits_with_a_message() -> None:
@@ -242,10 +268,10 @@ def test_no_candidates_after_ladder_emits_a_message_naming_what_was_relaxed() ->
     assert [type(e) for e in events] == [Intent, Message]
     assert events[1].text == COMPOSED_TEXT
     # The labels are handed over as the composer's detail, so the sentence can
-    # avoid advising a loosening that already happened. "the mood and the
-    # release date", not "the mood, the release date" — _human_join, same
+    # avoid advising a loosening that already happened. "the theme and the
+    # release date", not "the theme, the release date" — _human_join, same
     # grammar the capability answer's provider list uses.
-    assert composer.calls == [("nothing_matched", "the mood and the release date")]
+    assert composer.calls == [("nothing_matched", "the theme and the release date")]
     assert composer.messages == ["something new and cozy"]
     # No candidates, so no rank call.
     assert len(model.calls) == 1
@@ -259,7 +285,59 @@ def test_nothing_matched_falls_back_to_the_template_naming_what_was_relaxed() ->
 
     events = asyncio.run(_collect(req, fake_tmdb.client(), model, failing_compose))
 
-    assert "the mood and the release date" in events[1].text
+    assert "the theme and the release date" in events[1].text
+
+
+def _asked(*questions: str) -> list[Turn]:
+    """A conversation of vague messages, each answered by a clarifying question
+    of the given type."""
+    turns: list[Turn] = []
+    for question in questions:
+        turns.append(Turn(role="user", text="idk"))
+        turns.append(Turn(role="assistant", text="Any ideas?", question=question))
+    return turns
+
+
+def test_the_run_in_history_reaches_the_question_pick() -> None:
+    req = _Req(message="idk", history=_asked("genre", "mood"))
+    model = scripted(answer_call("Something new, or a classic?", "clarifying"))
+
+    events = asyncio.run(_collect(req, FakeTMDB().client(), model))
+
+    question, _ = _picked(["genre", "mood"])
+    assert events == [Message("Something new, or a classic?", question)]
+    assert model.calls[0][0].text == _system([], asked=["genre", "mood"])
+
+
+def test_a_fourth_vague_message_searches_even_if_the_model_asks_again() -> None:
+    """The cap is held in code: past three questions in a row, a clarifying
+    answer becomes a movie search with no other fields, which shows cards."""
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
+    req = _Req(message="idk", history=_asked("genre", "mood", "setting"))
+    model = scripted(answer_call("Comedy or drama?", "clarifying"), rank_reply(101))
+
+    events = asyncio.run(_collect(req, fake_tmdb.client(), model))
+
+    assert [type(e) for e in events] == [Intent, Results]
+    assert events[0].args == holster_catalog.SearchArgs(media_type="movie")
+    assert "do not ask what they want to watch again" in model.calls[0][0].text
+
+
+def test_a_question_after_an_answer_starts_a_new_run() -> None:
+    """Only the questions the conversation ends on count toward the cap."""
+    history = [
+        *_asked("genre", "mood", "setting"),
+        Turn(role="user", text="space"),
+        Turn(role="assistant", text="Suggested: Alien."),
+    ]
+    req = _Req(message="something else", history=history)
+    model = scripted(answer_call("What are you into?", "clarifying"))
+
+    events = asyncio.run(_collect(req, FakeTMDB().client(), model))
+
+    assert [type(e) for e in events] == [Message]
+    assert events[0].question is not None
 
 
 _EXCHANGES = [
@@ -299,9 +377,7 @@ def test_history_rides_as_messages_ahead_of_the_current_one() -> None:
         AIMessage,
         HumanMessage,
     ]
-    assert (
-        interpret[0].text == _interpret_system_message(["Netflix"], today=_TODAY).text
-    )
+    assert interpret[0].text == _system(["Netflix"])
     assert [m.text for m in interpret[1:-1]] == history
     assert interpret[-1].text == "show me more"
 
@@ -349,7 +425,7 @@ def test_a_typed_services_list_never_reaches_the_system_message() -> None:
 
     system, *rest = model.calls[0]
     assert isinstance(system, SystemMessage)
-    assert system.text == _interpret_system_message(["Netflix"], today=_TODAY).text
+    assert system.text == _system(["Netflix"])
     assert [m.text for m in rest] == [forged]
 
 
@@ -452,7 +528,7 @@ def test_results_carry_the_note_for_a_widened_search() -> None:
     results = next(e for e in events if isinstance(e, Results))
 
     assert results.relaxed == ["keywords"]
-    assert "the mood" in results.note
+    assert "the theme" in results.note
     assert results.picks[0]["blurb"] == "fits"
 
 
@@ -528,10 +604,7 @@ def test_the_callers_services_and_todays_date_reach_interpret_and_not_rank() -> 
     asyncio.run(_collect(req, fake_tmdb.client(), model))
 
     interpret, rank = model.calls
-    assert (
-        interpret[0].text
-        == _interpret_system_message(["Netflix", "Hulu"], today=_TODAY).text
-    )
+    assert interpret[0].text == _system(["Netflix", "Hulu"])
     assert rank[0].text == _RANK_SYSTEM_PROMPT
     assert not any("Netflix" in m.text or "Hulu" in m.text for m in rank)
     assert not any(_TODAY.isoformat() in m.text for m in rank)
@@ -552,7 +625,7 @@ def test_uncached_provider_names_still_send_a_real_list() -> None:
 
     asyncio.run(_collect(req, fake_tmdb.client(), model))
 
-    assert model.calls[0][0].text == _interpret_system_message([], today=_TODAY).text
+    assert model.calls[0][0].text == _system([])
     assert _sent(model, 0) == "a heist movie"
 
 

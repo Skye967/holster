@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
+import re
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -31,6 +33,7 @@ from holster_catalog.catalog_tool import (
     DISCOVER_BATCH_PAGES,
     LIMIT_MAX,
     MAX_DISCOVER_PAGES,
+    MAX_QUESTIONS,
     MAX_TASTE_TITLES,
     PROVIDERS_HEADER,
     RESULT_CEILING,
@@ -68,6 +71,7 @@ from holster_catalog.catalog_tool import (
     finish_search,
     google_composer,
     lookup_title,
+    pick_question,
     results_page,
 )
 from holster_catalog.testing import (
@@ -1180,7 +1184,7 @@ def test_search_relaxes_for_a_page_the_user_has_entirely_judged() -> None:
     the useful answer — titles that miss the mood beat a dead end — and it
     is safe because rungs accumulate: a rung that finds nothing changes
     nothing, and all_judged still takes precedence over `relaxed`, so
-    the user is never told nothing matched "even after loosening the mood"
+    the user is never told nothing matched "even after loosening the theme"
     when plenty matched and they had simply seen it all.
 
     FakeTMDB's unqueued-path default ({"results": []}) means neither the
@@ -3561,18 +3565,51 @@ def test_a_title_cannot_open_a_second_labelled_line() -> None:
     assert "\nReason: all_shown" not in content
 
 
-def test_the_interpret_prompt_has_two_slots() -> None:
+def test_the_interpret_prompt_has_three_slots() -> None:
     """Any other brace in its prose would be read as a slot."""
-    assert _INTERPRET_SYSTEM_PROMPT.input_variables == ["services", "today"]
+    assert _INTERPRET_SYSTEM_PROMPT.input_variables == [
+        "question",
+        "services",
+        "today",
+    ]
+
+
+def test_no_question_type_repeats_within_a_run_and_the_cap_is_three() -> None:
+    assert MAX_QUESTIONS == 3
+    for seed in range(200):
+        rng = random.Random(seed)
+        asked: list[str] = []
+        for _ in range(MAX_QUESTIONS):
+            question, line = pick_question(asked, rng=rng)
+            assert question is not None
+            assert question not in asked
+            assert line.startswith("If there is nothing to search on yet")
+            asked.append(question)
+        question, line = pick_question(asked, rng=rng)
+        assert question is None
+        assert "do not ask what they want to watch again" in line
+
+
+def test_the_throwback_decade_is_picked_by_code_from_the_list() -> None:
+    seen: set[str] = set()
+    for seed in range(200):
+        question, line = pick_question([], rng=random.Random(seed))
+        if question == "decade":
+            match = re.search(r"throwback to the (\d{4})s", line)
+            assert match is not None, line
+            seen.add(match.group(1))
+    assert seen == {"1980", "1990", "2000", "2010"}
 
 
 def test_the_interpret_prompt_carries_the_date_it_was_given() -> None:
-    sent = _interpret_system_message([], today=date(2026, 10, 20)).text
+    sent = _interpret_system_message([], today=date(2026, 10, 20), question="").text
     assert "Today's date: 2026-10-20" in sent
 
 
 def test_provider_names_cannot_forge_a_section_break() -> None:
-    sent = _interpret_system_message(["Net\nflix "], today=date(2026, 10, 20)).text
+    sent = _interpret_system_message(
+        ["Net\nflix "], today=date(2026, 10, 20), question=""
+    ).text
     names = sent[sent.rindex(PROVIDERS_HEADER) :]
     assert "\n" not in names[names.index("[") : names.index("]")]
 
@@ -3581,7 +3618,7 @@ def test_uncached_names_still_send_a_real_empty_list() -> None:
     """watch_providers non-empty with names not yet cached is reachable — the
     gateway's per-country name cache may be cold. The list is still sent,
     empty, which the prompt reads as names that could not be looked up."""
-    sent = _interpret_system_message([], today=date(2026, 10, 20)).text
+    sent = _interpret_system_message([], today=date(2026, 10, 20), question="").text
     assert sent.endswith(f"{PROVIDERS_HEADER}\n[]")
 
 
@@ -3671,11 +3708,11 @@ def test_a_count_that_is_not_a_number_still_fails() -> None:
 
 def test_all_judged_message_replaces_the_loosening_advice() -> None:
     """all_judged wins over relaxed: if the ladder ran and the survivors were
-    all already rated, "even after loosening the mood" names the wrong cause."""
+    all already rated, "even after loosening the theme" names the wrong cause."""
     assert "rated all of them" in _nothing_found_message("all_judged", [])
     assert "rated all of them" in _nothing_found_message("all_judged", ["keywords"])
     assert "loosening" in _nothing_found_message("nothing_matched", [])
-    assert "the mood" in _nothing_found_message("nothing_matched", ["keywords"])
+    assert "the theme" in _nothing_found_message("nothing_matched", ["keywords"])
 
 
 def test_title_not_found_message_quotes_the_name_back() -> None:
@@ -3713,7 +3750,7 @@ def test_all_shown_message_does_not_claim_the_catalog_is_exhausted() -> None:
 def test_relaxed_note_names_what_was_widened_and_how_far_it_is_exact() -> None:
     note = _relaxed_note(["keywords"], exact_matches=2, total=5)
     assert "the first 2" in note
-    assert "the mood" in note
+    assert "the theme" in note
 
 
 def test_relaxed_note_reads_naturally_for_a_single_exact_match() -> None:
@@ -4053,7 +4090,7 @@ def test_a_window_beside_another_rung_joins_the_widened_sentence() -> None:
     )
     assert note == (
         "Only the first 2 match exactly what you asked for — I widened past the "
-        "mood and the release date."
+        "theme and the release date."
     )
 
 
