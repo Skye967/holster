@@ -236,6 +236,35 @@ def test_no_original_language_sends_no_language_filter() -> None:
     assert "with_original_language" not in fake.params_for("/discover/movie")
 
 
+def test_one_origin_country_is_sent_as_is() -> None:
+    fake = FakeTMDB()
+    run(
+        fake.client().discover(
+            media_type="movie", watch_region="US", origin_countries=["MX"]
+        )
+    )
+    assert fake.params_for("/discover/movie")["with_origin_country"] == "MX"
+
+
+def test_any_of_several_origin_countries_matches() -> None:
+    """A repeated code is sent once."""
+    fake = FakeTMDB()
+    run(
+        fake.client().discover(
+            media_type="tv",
+            watch_region="US",
+            origin_countries=["GB", "IE", "GB"],
+        )
+    )
+    assert fake.params_for("/discover/tv")["with_origin_country"] == "GB|IE"
+
+
+def test_no_origin_country_sends_no_country_filter() -> None:
+    fake = FakeTMDB()
+    run(fake.client().discover(media_type="movie", watch_region="US"))
+    assert "with_origin_country" not in fake.params_for("/discover/movie")
+
+
 def test_keyword_ids_are_sent_with_no_lookup() -> None:
     fake = FakeTMDB()
     run(

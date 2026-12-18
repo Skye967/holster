@@ -454,6 +454,7 @@ def test_search_never_relaxes_services_region_or_exclusions() -> None:
             keywords=["cozy"],
             without_genres=["horror"],
             original_languages=["ko"],
+            origin_countries=["KR"],
         )
 
     result = run(
@@ -479,6 +480,7 @@ def test_search_never_relaxes_services_region_or_exclusions() -> None:
         assert params["with_watch_monetization_types"] == "flatrate"
         assert params["without_genres"] == "27"  # horror, from the frozen table
         assert params["with_original_language"] == "ko"
+        assert params["with_origin_country"] == "KR"
 
 
 def test_search_does_not_relax_when_the_first_query_fills_the_floor() -> None:
@@ -4072,6 +4074,7 @@ def test_discover_kwargs_drops_relaxed_keywords() -> None:
         keywords=["heist"],
         genres=["Crime"],
         original_languages=["ko", "ja"],
+        origin_countries=["GB", "IE"],
         max_runtime_minutes=100,
         release_year_gte=1990,
         release_year_lte=1999,
@@ -4082,6 +4085,7 @@ def test_discover_kwargs_drops_relaxed_keywords() -> None:
 
     assert asked["keywords"] == ["heist"]
     assert asked["original_languages"] == ["ko", "ja"]
+    assert asked["origin_countries"] == ["GB", "IE"]
     assert widened["keywords"] is None
     assert {k: v for k, v in widened.items() if k != "keywords"} == {
         k: v for k, v in asked.items() if k != "keywords"
@@ -4274,6 +4278,7 @@ def test_a_turns_intent_is_a_valid_page_request() -> None:
         _page_request(intent={**_wire_intent(), "min_vote_average": 7.0}),
         _page_request(intent={**_wire_intent(), "reply": "x" * 101}),
         _page_request(intent={**_wire_intent(), "original_languages": ["qq"]}),
+        _page_request(intent={**_wire_intent(), "origin_countries": ["UK"]}),
         _page_request(relaxed=["rating"]),
         _page_request(relaxed=["runtime"]),
         _page_request(relaxed=["keywords"] * 11),
@@ -4294,6 +4299,16 @@ def test_a_page_request_with_no_language_field_searches_every_language() -> None
     assert req.intent.original_languages == []
 
 
+def test_a_page_request_with_no_country_field_searches_every_country() -> None:
+    """A tab opened before the field existed sends none."""
+    intent = _wire_intent()
+    del intent["origin_countries"]
+
+    req = ResultsPageRequest.model_validate(_page_request(intent=intent))
+
+    assert req.intent.origin_countries == []
+
+
 def test_every_language_but_one_is_not_cut_to_ten() -> None:
     """How "not in English" arrives; ten of them would be a different search."""
     others = [code for code in get_args(OriginalLanguage) if code != "en"]
@@ -4303,6 +4318,17 @@ def test_every_language_but_one_is_not_cut_to_ten() -> None:
     )
 
     assert req.intent.original_languages == others
+
+
+def test_eleven_countries_are_not_cut_to_ten() -> None:
+    """A region can be more than ten countries."""
+    latin = ["MX", "AR", "BR", "CO", "CL", "PE", "VE", "DO", "UY", "EC", "PR"]
+
+    req = ResultsPageRequest.model_validate(
+        _page_request(intent=_wire_intent(origin_countries=latin))
+    )
+
+    assert req.intent.origin_countries == latin
 
 
 def test_search_args_trims_its_name_lists() -> None:

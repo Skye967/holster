@@ -5,6 +5,25 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.12.0 - 2026-12-17
+
+### Added
+
+- `SearchArgs.origin_countries`: the countries a search asks for as where its titles
+  were made, as codes from a fixed list of 75, any of them matching. It is set by a
+  place, nationality or film industry that is not a listed language's name, such as
+  "Mexican horror", "British crime shows" or "Irish comedies"; a language word such
+  as "Korean" still sets `original_languages` alone. A
+  search never widens past it, and a `ResultsPageRequest` carries it; one without it
+  searches every country, as before. Like `original_languages` it is not cut to ten.
+- `TMDBClient.discover()` and `discover_page()` take `origin_countries`.
+
+### Changed
+
+- "Bollywood" asks for titles made in India, where it asked for Hindi, and "Hong Kong"
+  for titles made in Hong Kong, where it asked for Cantonese. "British" and "Irish"
+  set a country, where they were keywords.
+
 ## 0.11.0 - 2026-12-17
 
 ### Added

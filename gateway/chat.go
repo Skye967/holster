@@ -1679,8 +1679,9 @@ type agentChatRequest struct {
 // Deliberately omits sort_by, popular and limit: interpretingLine() is a
 // comprehension check on *what* the user asked for, not *how* the search
 // runs — the user already knows how many results they asked for and doesn't
-// need it read back. original_languages is *what* was asked for and is not
-// decoded either, so the line for "Korean horror" names only the horror.
+// need it read back. original_languages and origin_countries are *what* was
+// asked for and are not decoded either, so the line for "Korean horror" or
+// "Mexican horror" names only the horror.
 // Title is the one field here that changes which line gets built at all
 // rather than adding a clause to it — a named-title turn skips discover()
 // entirely on the agent side. Every other SearchArgs field is here, except
