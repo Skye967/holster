@@ -13,7 +13,7 @@ import { PosterCard, PosterCardSkeleton } from "@/components/browse/poster-card"
 import type { VerdictProps } from "@/components/chat/title-card"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogTrigger } from "@/components/ui/dialog"
-import { gatewayErrorText } from "@/lib/gateway"
+import { RATE_LIMITED_TEXT, gatewayErrorText } from "@/lib/gateway"
 import {
   ROW_SIZE,
   RowsRateLimitedError,
@@ -94,7 +94,7 @@ function RowBrowser({
             page: n,
             text:
               err instanceof RowsRateLimitedError
-                ? "One moment — try again in a second."
+                ? RATE_LIMITED_TEXT
                 : gatewayErrorText(err, "Couldn't load this page"),
           })
         })

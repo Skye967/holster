@@ -187,14 +187,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Not bun-version-file: web/package.json's declared 1.3.13 crashes `next
-      # build` under Turbopack (SIGILL, "this is a bug in Bun") on Linux —
-      # reproduced here on both arm64 and x64, not just the arm64 web/Dockerfile
-      # documents. 1.4.2 matches web/Dockerfile's ARG BUN_VERSION, which already
-      # proved it safe — bump both together if this ever changes.
+      # Reads packageManager. Not 1.3.13: it crashes `next build` under
+      # Turbopack (SIGILL, "this is a bug in Bun") on Linux, reproduced here on
+      # both arm64 and x64.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version-file: web/package.json
+
+      # Nothing here builds the image, so a bump to packageManager alone would
+      # leave web/Dockerfile building with the old bun unnoticed.
+      - name: Dockerfile bun matches packageManager
+        run: |
+          declared=$(jq -r .packageManager package.json)
+          pinned=$(sed -n 's/^ARG BUN_VERSION=\(.*\)-alpine$/bun@\1/p' Dockerfile)
+          if [ "$declared" != "$pinned" ]; then
+            echo "::error::web/Dockerfile's BUN_VERSION ($pinned) must match package.json's packageManager ($declared)"
+            exit 1
+          fi
 
       - name: Cache bun dependencies
         uses: actions/cache@v6
@@ -209,6 +218,9 @@ jobs:
 
       - name: Lint
         run: bun run lint
+
+      - name: Format
+        run: bun run format:check
 
       - name: Test
         run: bun test
