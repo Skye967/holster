@@ -2,8 +2,8 @@
 
 A thin async wrapper over the parts of the TMDB API the agent needs: title
 search, ``discover`` (the workhorse — filter by streaming service, region,
-runtime, year, genre, original language, cast, crew, keywords), and per-title
-streaming availability.
+runtime, year, genre, original language, origin country, cast, crew, keywords),
+and per-title streaming availability.
 
 What this module holds onto that the rest of the agent must not have to think
 about:
@@ -177,6 +177,87 @@ OriginalLanguage = Literal[
     "yo",  # Yoruba
     "zh",  # Chinese
     "zu",  # Zulu
+]
+# The countries a search can ask for as where a title was made, counted as
+# OriginalLanguage is, by /discover with_origin_country, 2026-12. ISO 3166-1
+# alpha-2 codes, plus "SU" and "YU", which TMDB still files Soviet and Yugoslav
+# titles under.
+OriginCountry = Literal[
+    "AE",  # United Arab Emirates
+    "AR",  # Argentina
+    "AT",  # Austria
+    "AU",  # Australia
+    "BD",  # Bangladesh
+    "BE",  # Belgium
+    "BG",  # Bulgaria
+    "BR",  # Brazil
+    "CA",  # Canada
+    "CH",  # Switzerland
+    "CL",  # Chile
+    "CN",  # China
+    "CO",  # Colombia
+    "CZ",  # Czechia
+    "DE",  # Germany
+    "DK",  # Denmark
+    "DO",  # Dominican Republic
+    "EC",  # Ecuador
+    "EE",  # Estonia
+    "EG",  # Egypt
+    "ES",  # Spain
+    "FI",  # Finland
+    "FR",  # France
+    "GB",  # United Kingdom
+    "GE",  # Georgia
+    "GH",  # Ghana
+    "GR",  # Greece
+    "HK",  # Hong Kong
+    "HR",  # Croatia
+    "HU",  # Hungary
+    "ID",  # Indonesia
+    "IE",  # Ireland
+    "IL",  # Israel
+    "IN",  # India
+    "IR",  # Iran
+    "IS",  # Iceland
+    "IT",  # Italy
+    "JP",  # Japan
+    "KR",  # South Korea
+    "KW",  # Kuwait
+    "KZ",  # Kazakhstan
+    "LB",  # Lebanon
+    "LU",  # Luxembourg
+    "MA",  # Morocco
+    "MN",  # Mongolia
+    "MX",  # Mexico
+    "MY",  # Malaysia
+    "NG",  # Nigeria
+    "NL",  # Netherlands
+    "NO",  # Norway
+    "NZ",  # New Zealand
+    "PE",  # Peru
+    "PH",  # Philippines
+    "PK",  # Pakistan
+    "PL",  # Poland
+    "PR",  # Puerto Rico
+    "PT",  # Portugal
+    "RO",  # Romania
+    "RS",  # Serbia
+    "RU",  # Russia
+    "SA",  # Saudi Arabia
+    "SE",  # Sweden
+    "SG",  # Singapore
+    "SK",  # Slovakia
+    "SU",  # Soviet Union
+    "TH",  # Thailand
+    "TR",  # Turkey
+    "TW",  # Taiwan
+    "UA",  # Ukraine
+    "US",  # United States
+    "UY",  # Uruguay
+    "VE",  # Venezuela
+    "VN",  # Vietnam
+    "YU",  # Yugoslavia
+    "ZA",  # South Africa
 ]
 
 # From /genre/movie/list and /genre/tv/list, 2026-09. Frozen rather than fetched:
@@ -733,6 +814,7 @@ class TMDBClient:
         genres: list[str] | None = None,
         without_genres: list[str] | None = None,
         original_languages: list[OriginalLanguage] | None = None,
+        origin_countries: list[OriginCountry] | None = None,
         max_runtime_minutes: int | None = None,
         release_year_gte: int | None = None,
         release_year_lte: int | None = None,
@@ -751,7 +833,8 @@ class TMDBClient:
         Names for cast, crew and keywords are resolved to IDs; an unresolvable
         name is dropped with a warning rather than failing the call. Genres are
         matched against the frozen table for ``media_type``. A title in any of
-        ``original_languages`` matches. ``watch_providers``
+        ``original_languages`` matches, and likewise for ``origin_countries``.
+        ``watch_providers``
         follows the same "omit for none" convention as the other optional
         filters: pass ``None`` (the default) to skip provider filtering
         entirely; an explicit empty list raises ``ValueError`` rather than
@@ -902,6 +985,12 @@ class TMDBClient:
             params["with_original_language"] = "|".join(
                 dict.fromkeys(original_languages)
             )
+        if origin_countries:
+            # The same OR, checked live on the seven services in the US, 2026-12:
+            # horror movies were 41 for "MX", 73 for "ES", 113 for "MX|ES" and 1
+            # for "MX,ES". TMDB matches a title on its origin_country list, so a
+            # co-production matches on any one of its countries.
+            params["with_origin_country"] = "|".join(dict.fromkeys(origin_countries))
 
         if max_runtime_minutes is not None:
             if max_runtime_minutes <= 0:
@@ -944,6 +1033,7 @@ class TMDBClient:
         genres: list[str] | None = None,
         without_genres: list[str] | None = None,
         original_languages: list[OriginalLanguage] | None = None,
+        origin_countries: list[OriginCountry] | None = None,
         max_runtime_minutes: int | None = None,
         release_year_gte: int | None = None,
         release_year_lte: int | None = None,
@@ -964,6 +1054,7 @@ class TMDBClient:
             genres=genres,
             without_genres=without_genres,
             original_languages=original_languages,
+            origin_countries=origin_countries,
             max_runtime_minutes=max_runtime_minutes,
             release_year_gte=release_year_gte,
             release_year_lte=release_year_lte,

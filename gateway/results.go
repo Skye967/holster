@@ -30,9 +30,9 @@ const defaultPageRateBurst = 2
 // search the agent keeps (six name lists of MAX_NAMES names, each up to
 // MAX_NAME_LENGTH characters, in catalog_tool.py) fits as plain JSON, but
 // written entirely as \u escapes it runs past this and gets a 400.
-// original_languages has no count cap there, so this limit is its only bound:
-// every listed code once is about 300 bytes, under 1 KB even as \u escapes,
-// and repeats are dropped before TMDB.
+// original_languages and origin_countries have no count cap there, so this
+// limit is their only bound: every listed code of both once is under 1 KB, about
+// 2 KB even as \u escapes, and repeats are dropped before TMDB.
 const maxResultsPageBodyBytes = 32 << 10
 
 // Mirrors holster_catalog/tmdb.py's LAST_PAGE: TMDB serves no page past it.

@@ -103,11 +103,11 @@ which changes are a release.
 ## TMDB client
 
 `tmdb.py` wraps the catalog API: title search, `discover` (filter by streaming
-service, region, runtime, year, genre, original language, cast, crew, keywords), and
-per-title streaming availability. Callers pass names — "Tilda Swinton", "heist" — and
-the client resolves them to TMDB IDs and caches the mapping; a browse row (`rows.py`)
-passes its keyword as an ID written in code. Results are ordered by
-`vote_count` — most watched — by default, by rating when the user asks for the best,
+service, region, runtime, year, genre, original language, origin country, cast, crew,
+keywords), and per-title streaming availability. Callers pass names — "Tilda
+Swinton", "heist" — and the client resolves them to TMDB IDs and caches the
+mapping; a browse row (`rows.py`) passes its keyword as an ID written in code.
+Results are ordered by `vote_count` — most watched — by default, by rating when the user asks for the best,
 or newest first when they ask for the newest (`newest`, which `discover` translates to
 the release date for a movie and the premiere date for a show);
 TMDB's own `popularity` is deliberately not offered, being a rolling trend metric that
@@ -119,7 +119,8 @@ carries `MIN_VOTE_COUNT_TOP_RATED` (50 votes for a movie, 100 for a show), witho
 a handful of perfect scores would lead it, and `newest` carries `MIN_VOTE_COUNT_NEWEST` (10), which keeps last
 week's releases and drops titles with almost no votes. Multiple cast or
 crew names mean *all* of them; multiple mood keywords mean *any*, because TMDB's tag
-data is far too sparse to survive an AND. Several original languages mean *any* too.
+data is far too sparse to survive an AND. Several original languages or origin
+countries mean *any* too.
 Subscription queries ask for `flatrate` only,
 which TMDB does not hold a rental store's id to (see the comment in `discover_page()`); a
 caller wanting rentals asks for them by name (`monetization="rent"`), which filters on
@@ -213,9 +214,9 @@ cannot fill the floor — TMDB out of rows, the page ceiling, or the paging budg
 order, recording what it dropped in `Candidates.relaxed` for the chat layer to explain.
 It widens what is usually the model's guess: the mood keywords the interpret call mostly
 infers from tone, then a `recent` search's window. Never the user's services, region, or
-exclusions, and never genres, an original language, a year, a runtime, cast or crew —
-they say what the request is about, so padding two genuine matches with three that miss buys a count
-and loses the answer. A stated search that finds fewer than the floor shows
+exclusions, and never genres, an original language, an origin country, a year, a
+runtime, cast or crew — they say what the request is about, so padding two genuine
+matches with three that miss buys a count and loses the answer. A stated search that finds fewer than the floor shows
 what it found. A keyword the user did type widens like an inferred one, since nothing
 tells the two apart. The keywords rung fires only for a keyword TMDB carries: one it
 doesn't never filtered anything, so dropping it would re-send an identical query and

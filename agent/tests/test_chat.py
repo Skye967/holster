@@ -96,9 +96,9 @@ def test_no_providers_short_circuits_with_a_message() -> None:
 
 
 def test_intent_event_carries_every_search_field() -> None:
-    """gateway/chat.go's agentIntent decodes all but original_languages, sort_by,
-    popular and limit by name, and a field the event drops vanishes silently
-    from the interpreting line."""
+    """gateway/chat.go's agentIntent decodes all but original_languages,
+    origin_countries, sort_by, popular and limit by name, and a field the event
+    drops vanishes silently from the interpreting line."""
     fields = {
         "media_type": "tv",
         "keywords": ["heist"],
@@ -106,6 +106,7 @@ def test_intent_event_carries_every_search_field() -> None:
         "genres": ["drama"],
         "without_genres": ["comedy"],
         "original_languages": ["ko"],
+        "origin_countries": ["MX"],
         "cast": ["Al Pacino"],
         "crew": ["Michael Mann"],
         "max_runtime_minutes": 90,
@@ -483,6 +484,7 @@ _INTENT = {
     "genres": [],
     "without_genres": [],
     "original_languages": [],
+    "origin_countries": [],
     "cast": [],
     "crew": [],
     "recent": False,

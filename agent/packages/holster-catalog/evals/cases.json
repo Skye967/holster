@@ -33,7 +33,12 @@
     "id": "named-genre-sets-genres",
     "message": "a horror movie",
     "tool": "search_catalog",
-    "args": {"media_type": "movie", "genres": ["horror"], "original_languages": []}
+    "args": {
+      "media_type": "movie",
+      "genres": ["horror"],
+      "original_languages": [],
+      "origin_countries": []
+    }
   },
   {
     "id": "mood-word-is-not-a-genre",
@@ -204,7 +209,50 @@
       "genres": ["horror"],
       "keywords": [],
       "original_languages": ["ko"],
+      "origin_countries": [],
       "sort_by": "vote_average.desc"
+    }
+  },
+  {
+    "id": "nationality-without-a-language-is-origin-country",
+    "message": "Mexican horror movies",
+    "tool": "search_catalog",
+    "args": {
+      "media_type": "movie",
+      "genres": ["horror"],
+      "keywords": [],
+      "original_languages": [],
+      "origin_countries": ["MX"]
+    }
+  },
+  {
+    "id": "a-war-named-for-a-country-sets-no-country",
+    "message": "Korean War movies",
+    "tool": "search_catalog",
+    "args": {"media_type": "movie", "original_languages": [], "origin_countries": []}
+  },
+  {
+    "id": "unlisted-language-nationality-is-origin-country",
+    "message": "Irish comedy movies",
+    "tool": "search_catalog",
+    "args": {
+      "media_type": "movie",
+      "genres": ["comedy"],
+      "keywords": [],
+      "original_languages": [],
+      "origin_countries": ["IE"]
+    }
+  },
+  {
+    "id": "british-is-origin-country-not-keyword",
+    "message": "British crime shows",
+    "tool": "search_catalog",
+    "args": {
+      "media_type": "tv",
+      "genres": ["crime"],
+      "keywords": [],
+      "original_languages": [],
+      "origin_countries": ["GB"]
     }
   },
   {
@@ -310,7 +358,8 @@
       "genres": ["horror"],
       "without_genres": [],
       "without_keywords": ["korean"],
-      "original_languages": []
+      "original_languages": [],
+      "origin_countries": []
     }
   },
   {
