@@ -621,7 +621,7 @@ func newChatTestServerWithConversations(
 	callAgent agentCaller,
 	loadVerdicts func(context.Context, string) ([]Verdict, error),
 	loadConversation func(context.Context, string, string) ([]historyTurn, []agentTitleRef, error),
-	saveMessages func(context.Context, string, string, string, string, []agentTitleRef) (bool, error),
+	saveMessages func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error),
 	opts ...func(*Handler),
 ) (*httptest.Server, string) {
 	t.Helper()
@@ -1261,7 +1261,7 @@ func TestChatCompletedTurnPersistsViaSaveMessages(t *testing.T) {
 		titleRefs                               []agentTitleRef
 	}
 	saved := make(chan saveCall, 1)
-	saveMessages := func(_ context.Context, _ string, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error) {
+	saveMessages := func(_ context.Context, _ string, conversationID, userText, assistantText, _ string, titleRefs []agentTitleRef) (bool, error) {
 		saved <- saveCall{conversationID, userText, assistantText, titleRefs}
 		return false, nil
 	}
@@ -1312,7 +1312,7 @@ func TestChatBackToBackTurnsPersistInOrder(t *testing.T) {
 	}
 	type saveCall struct{ userText, conversationID string }
 	saved := make(chan saveCall, 2)
-	saveMessages := func(_ context.Context, _ string, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error) {
+	saveMessages := func(_ context.Context, _ string, conversationID, userText, assistantText, _ string, titleRefs []agentTitleRef) (bool, error) {
 		saved <- saveCall{userText: userText, conversationID: conversationID}
 		return false, nil
 	}
@@ -1373,7 +1373,7 @@ func TestChatDisconnectAfterResultsButBeforeDonePersists(t *testing.T) {
 		return events, nil
 	}
 	saved := make(chan string, 1)
-	saveMessages := func(_ context.Context, _ string, _ string, _ string, assistantText string, _ []agentTitleRef) (bool, error) {
+	saveMessages := func(_ context.Context, _ string, _ string, _ string, assistantText, _ string, _ []agentTitleRef) (bool, error) {
 		saved <- assistantText
 		return false, nil
 	}
@@ -1446,7 +1446,7 @@ func TestChatDisconnectPersistsBothSupersededAndCurrentTurns(t *testing.T) {
 		return events, nil
 	}
 	saved := make(chan string, 2)
-	saveMessages := func(_ context.Context, _ string, _ string, _ string, assistantText string, _ []agentTitleRef) (bool, error) {
+	saveMessages := func(_ context.Context, _ string, _ string, _ string, assistantText, _ string, _ []agentTitleRef) (bool, error) {
 		saved <- assistantText
 		return false, nil
 	}
@@ -1525,7 +1525,7 @@ func TestChatSwitchingConversationsDoesNotBleedHistoryOrPersistence(t *testing.T
 	}
 	type saveCall struct{ conversationID, userText, assistantText string }
 	saved := make(chan saveCall, 2)
-	saveMessages := func(_ context.Context, _ string, conversationID, userText, assistantText string, _ []agentTitleRef) (bool, error) {
+	saveMessages := func(_ context.Context, _ string, conversationID, userText, assistantText, _ string, _ []agentTitleRef) (bool, error) {
 		saved <- saveCall{conversationID, userText, assistantText}
 		return false, nil
 	}
@@ -1770,7 +1770,7 @@ func TestFinishTurnSurfacesAnRLSViolationAsAVisibleError(t *testing.T) {
 		agentEvent{Type: "results", Picks: []agentPick{{TMDBID: 550, MediaType: "movie", Title: "Fight Club"}}},
 		agentEvent{Type: "done"},
 	)
-	saveMessages := func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+	saveMessages := func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 		return false, &pgconn.PgError{Code: "42501", Message: "new row violates row-level security policy"}
 	}
 	srv, token := newChatTestServerWithConversations(t, loadCtx, callAgent, noopLoadVerdicts,
@@ -1818,7 +1818,7 @@ func TestFinishTurnSurfacesANotWritableConversationAsAVisibleError(t *testing.T)
 		agentEvent{Type: "results", Picks: []agentPick{{TMDBID: 550, MediaType: "movie", Title: "Fight Club"}}},
 		agentEvent{Type: "done"},
 	)
-	saveMessages := func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+	saveMessages := func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 		return false, errConversationNotWritable
 	}
 	srv, token := newChatTestServerWithConversations(t, loadCtx, callAgent, noopLoadVerdicts,
@@ -1888,7 +1888,7 @@ func TestConversationDeletionsBumpIncrementsOnEachRealDelete(t *testing.T) {
 func TestFinishTurnSkipsPersistingAStragglerFromBeforeItsConversationsDeletion(t *testing.T) {
 	var saveCalled bool
 	h := &Handler{
-		saveMessages: func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+		saveMessages: func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 			saveCalled = true
 			return false, nil
 		},
@@ -1911,7 +1911,7 @@ func TestFinishTurnSkipsPersistingAStragglerFromBeforeItsConversationsDeletion(t
 func TestFinishTurnPersistsANewMessageDispatchedAfterItsConversationsDeletion(t *testing.T) {
 	var saveCalled bool
 	h := &Handler{
-		saveMessages: func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+		saveMessages: func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 			saveCalled = true
 			return false, nil
 		},
@@ -1930,7 +1930,7 @@ func TestFinishTurnPersistsANewMessageDispatchedAfterItsConversationsDeletion(t 
 func TestFinishTurnPersistsWhenNeverDeleted(t *testing.T) {
 	var saveCalled bool
 	h := &Handler{
-		saveMessages: func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+		saveMessages: func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 			saveCalled = true
 			return false, nil
 		},
@@ -1963,7 +1963,7 @@ func TestDeleteConversationPreventsAStragglingTurnFromResurrectingIt(t *testing.
 		}()
 		return events, nil
 	}
-	saveMessages := func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+	saveMessages := func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 		t.Error("a straggling turn resurrected a just-deleted conversation via saveMessages")
 		return false, nil
 	}
@@ -2027,7 +2027,7 @@ func TestDeleteConversationTombstoneAppliesRegardlessOfIDCase(t *testing.T) {
 		}()
 		return events, nil
 	}
-	saveMessages := func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+	saveMessages := func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 		t.Error("a straggling turn resurrected a just-deleted conversation via saveMessages")
 		return false, nil
 	}
@@ -2114,7 +2114,7 @@ func TestChatTurnDegradesToEmptyHistoryWhenConversationLoadFails(t *testing.T) {
 // silently dropped by the tombstone built to catch a pre-delete straggler.
 func TestChatNewMessageToASinceDeletedConversationIsNotDropped(t *testing.T) {
 	saved := make(chan string, 1)
-	saveMessages := func(_ context.Context, _ string, _ string, _ string, assistantText string, _ []agentTitleRef) (bool, error) {
+	saveMessages := func(_ context.Context, _ string, _ string, _ string, assistantText, _ string, _ []agentTitleRef) (bool, error) {
 		saved <- assistantText
 		return false, nil
 	}
@@ -2185,7 +2185,7 @@ func TestChatDeleteDuringInFlightLoadStillSuppressesTheStragglingTurn(t *testing
 		close(ch)
 		return ch, nil
 	}
-	saveMessages := func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+	saveMessages := func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 		t.Error("a turn whose load raced a delete of its own conversation must not persist")
 		return false, nil
 	}
@@ -2240,7 +2240,7 @@ func TestChatConversationCreatedFiresOnceOnFirstSuccessfulPersist(t *testing.T) 
 		agentEvent{Type: "done"},
 	)
 	var calls int
-	saveMessages := func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+	saveMessages := func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 		calls++
 		return calls == 1, nil // created only on the first call
 	}
@@ -2293,7 +2293,7 @@ func TestChatConversationCreatedFiresEvenWhenTheStreamDropsMidFlight(t *testing.
 		close(ch) // no "done", no "error" — the stream just stops
 		return ch, nil
 	}
-	saveMessages := func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+	saveMessages := func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 		return true, nil
 	}
 	srv, token := newChatTestServerWithConversations(t, noopChatCtx, callAgent, noopLoadVerdicts,
@@ -2324,7 +2324,7 @@ func TestChatConversationCreatedIsNotSentWhenPersistFails(t *testing.T) {
 		agentEvent{Type: "message", Text: "ok"},
 		agentEvent{Type: "done"},
 	)
-	saveMessages := func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+	saveMessages := func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 		return true, errors.New("db unavailable")
 	}
 	srv, token := newChatTestServerWithConversations(t, noopChatCtx, callAgent, noopLoadVerdicts,
@@ -2383,7 +2383,7 @@ func TestFinishTurnSkipsTheWebSocketSendOnceItsEventContextIsDone(t *testing.T) 
 
 	var saveCalled bool
 	h := &Handler{
-		saveMessages: func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+		saveMessages: func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 			saveCalled = true
 			return true, nil // "created" — finishTurn would send conversation_created if allowed to
 		},
@@ -2453,7 +2453,7 @@ func newGuestTestServer(t *testing.T, callAgent agentCaller, loadGuestChatCtx fu
 			return nil, nil, nil
 		},
 		noopLoadConversationTurns,
-		func(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+		func(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 			forbid("saveMessages")
 			return false, nil
 		},
@@ -2691,6 +2691,56 @@ func TestGuestHistoryIsPerConnection(t *testing.T) {
 	}
 	if len(got[2].History) != 0 {
 		t.Errorf("a second socket naming the same conversation saw history %+v — guest history leaked across connections", got[2].History)
+	}
+}
+
+// A guest has no messages row to store the clarifying question's type on, so
+// the connection remembers it with the turn and sends it back.
+func TestAGuestsClarifyingQuestionTypeComesBackInHistory(t *testing.T) {
+	callAgent, requests := captureAgentRequests(agentEvent{Type: "message", Text: "Comedy?", Question: "genre"})
+	srv := newGuestTestServer(t, callAgent, noopLoadGuestChatCtx)
+
+	conn := dialGuest(t, srv)
+	sendAndDrain(t, conn, guestMessage("one", "idk", []int{8}))
+	sendAndDrain(t, conn, guestMessage("two", "dunno", []int{8}))
+
+	got := requests()
+	if len(got) != 2 {
+		t.Fatalf("agent called %d times, want 2", len(got))
+	}
+	want := []historyTurn{{Role: "user", Text: "idk"}, {Role: "assistant", Text: "Comedy?", Question: "genre"}}
+	if !slices.Equal(got[1].History, want) {
+		t.Errorf("second turn history = %+v, want %+v", got[1].History, want)
+	}
+}
+
+// An account's turn stores the type its clarifying question asked.
+func TestAClarifyingQuestionTypeIsSavedWithTheTurn(t *testing.T) {
+	loadCtx := func(context.Context, string) (chatContext, error) {
+		return chatContext{Region: "US", Providers: []int{8}}, nil
+	}
+	callAgent := fakeAgentEvents(
+		agentEvent{Type: "message", Text: "Comedy?", Question: "genre"},
+		agentEvent{Type: "done"},
+	)
+	saved := make(chan string, 1)
+	saveMessages := func(_ context.Context, _, _, _, _, question string, _ []agentTitleRef) (bool, error) {
+		saved <- question
+		return false, nil
+	}
+	srv, token := newChatTestServerWithConversations(t, loadCtx, callAgent, noopLoadVerdicts,
+		noopLoadConversation, saveMessages)
+	conn := dialChat(t, srv, mintTicket(t, srv, token))
+
+	sendAndDrain(t, conn, inboundMessage{Type: "message", Turn: "t1", Text: "idk", Conversation: testConversationID})
+
+	select {
+	case question := <-saved:
+		if question != "genre" {
+			t.Errorf("question = %q, want %q", question, "genre")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("saveMessages was never called")
 	}
 }
 
@@ -3425,7 +3475,7 @@ func TestChatDoesNotPersistTheOpener(t *testing.T) {
 
 	type saveCall struct{ userText, assistantText string }
 	saved := make(chan saveCall, 1)
-	saveMessages := func(_ context.Context, _ string, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error) {
+	saveMessages := func(_ context.Context, _ string, conversationID, userText, assistantText, _ string, titleRefs []agentTitleRef) (bool, error) {
 		saved <- saveCall{userText, assistantText}
 		return false, nil
 	}
@@ -3463,7 +3513,7 @@ func TestChatAnOpenerDoesNotMakeAFailedTurnLookAnswered(t *testing.T) {
 	)
 
 	saved := make(chan struct{}, 1)
-	saveMessages := func(_ context.Context, _ string, _, _, _ string, _ []agentTitleRef) (bool, error) {
+	saveMessages := func(_ context.Context, _ string, _, _, _, _ string, _ []agentTitleRef) (bool, error) {
 		saved <- struct{}{}
 		return false, nil
 	}

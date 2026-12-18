@@ -162,7 +162,7 @@ func noopLoadConversation(context.Context, string, string) ([]historyTurn, []age
 func noopLoadConversationTurns(context.Context, string, string) ([]conversationTurn, bool, error) {
 	return nil, true, nil
 }
-func noopSaveMessages(context.Context, string, string, string, string, []agentTitleRef) (bool, error) {
+func noopSaveMessages(context.Context, string, string, string, string, string, []agentTitleRef) (bool, error) {
 	return false, nil
 }
 func noopLoadConversationSummaries(context.Context, string) ([]conversationSummary, error) {

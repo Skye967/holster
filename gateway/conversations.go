@@ -33,8 +33,9 @@ type conversationTurn struct {
 // fetchRecentMessages returns up to limit of one conversation's most recent
 // messages, oldest-first. Shared by loadConversation (the WS-seed path) and
 // loadConversationTurns (the reload-render path) — same query and scan,
-// different caps. Text only: the already-shown set is fetchShownRefs' job,
-// and it wants the whole conversation rather than a window of it.
+// different caps. Text and the question marker only: the already-shown set is
+// fetchShownRefs' job, and it wants the whole conversation rather than a
+// window of it.
 //
 // Joined through conversations on user_id explicitly, not left to
 // RLS's message_isolation policy alone: messages carries no user_id of its
@@ -46,7 +47,7 @@ func fetchRecentMessages(ctx context.Context, tx pgx.Tx, userID, conversationID 
 	// statement, so both get the exact same now() value, and two rows with a
 	// tied timestamp have no guaranteed order — the identity column does.
 	rows, err := tx.Query(ctx, `
-		select m.role, m.content
+		select m.role, m.content, coalesce(m.question, '')
 		from messages m
 		join conversations c on c.id = m.conversation_id
 		where m.conversation_id = $1 and c.user_id = $2
@@ -60,7 +61,7 @@ func fetchRecentMessages(ctx context.Context, tx pgx.Tx, userID, conversationID 
 	var history []historyTurn
 	for rows.Next() {
 		var t historyTurn
-		if err := rows.Scan(&t.Role, &t.Text); err != nil {
+		if err := rows.Scan(&t.Role, &t.Text, &t.Question); err != nil {
 			return nil, err
 		}
 		history = append(history, t)
@@ -305,8 +306,8 @@ func loadConversationTurns(db *pgxpool.Pool) func(ctx context.Context, userID, c
 // conversations on user_id, so it matches nothing and the RowsAffected
 // check below raises errConversationNotWritable. message_isolation's RLS
 // policy is a second, independent layer over the same tables.
-func saveMessages(db *pgxpool.Pool) func(ctx context.Context, userID, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error) {
-	return func(ctx context.Context, userID, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error) {
+func saveMessages(db *pgxpool.Pool) func(ctx context.Context, userID, conversationID, userText, assistantText, question string, titleRefs []agentTitleRef) (bool, error) {
+	return func(ctx context.Context, userID, conversationID, userText, assistantText, question string, titleRefs []agentTitleRef) (bool, error) {
 		// jsonb null (via a nil parameter), not the JSON literal "null" — a
 		// json.Marshal of an empty/nil slice would round-trip as content, not
 		// absence, for the "no picks shown" case ARCHITECTURE.md documents.
@@ -317,6 +318,12 @@ func saveMessages(db *pgxpool.Pool) func(ctx context.Context, userID, conversati
 			if err != nil {
 				return false, err
 			}
+		}
+
+		// null, not "", on a turn that asked nothing, like refsJSON above.
+		var questionArg *string
+		if question != "" {
+			questionArg = &question
 		}
 
 		var created bool
@@ -331,12 +338,12 @@ func saveMessages(db *pgxpool.Pool) func(ctx context.Context, userID, conversati
 			created = tag.RowsAffected() > 0
 
 			msgTag, err := tx.Exec(ctx, `
-				insert into messages (conversation_id, role, content, title_refs)
-				select $1, v.role, v.content, v.title_refs
-				from (values ('user', $2::text, null::jsonb), ('assistant', $3::text, $4::jsonb))
-					as v(role, content, title_refs)
+				insert into messages (conversation_id, role, content, title_refs, question)
+				select $1, v.role, v.content, v.title_refs, v.question
+				from (values ('user', $2::text, null::jsonb, null::text), ('assistant', $3::text, $4::jsonb, $6::text))
+					as v(role, content, title_refs, question)
 				where exists (select 1 from conversations where id = $1 and user_id = $5)`,
-				conversationID, userText, assistantText, refsJSON, userID)
+				conversationID, userText, assistantText, refsJSON, userID, questionArg)
 			if err != nil {
 				return err
 			}

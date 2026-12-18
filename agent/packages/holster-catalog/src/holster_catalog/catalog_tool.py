@@ -63,12 +63,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast, get_args
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import SystemMessage
@@ -136,11 +137,16 @@ class SearchArgs(BaseModel):
             "how a mood becomes a filter — genres alone are too blunt. Infer "
             "these from tone even when no theme word is stated outright — "
             "'something funny for tonight' -> 'feel-good'; 'need something "
-            "intense' -> 'tense'. Skip it when there's no mood to read — "
+            "intense' -> 'tense'. A setting or subject the user names, such "
+            "as 'space', 'snow', 'sports' or 'animals', is a keyword too, the ocean as "
+            "'sea'; a country or nationality is origin_countries, never a "
+            "keyword. Skip it when there's no mood, setting or subject to "
+            "read — "
             "'movies with Tom Hanks from the 90s' has no mood to infer, just "
             "cast and year. An unresolved keyword is simply dropped, so a "
             "guess costs nothing. Use singular noun form ('pirate' not "
-            "'pirates', 'car' not 'cars') — TMDB's real tags are almost "
+            "'pirates', 'car' not 'cars'), except 'sports' and 'animals', "
+            "which are TMDB tags as they are — TMDB's real tags are almost "
             "always singular, and a plural often matches nothing. A title "
             "matching ANY of these counts, so near-synonyms for one mood are "
             "fine ('slow burn' and 'tense' together). Never manufacture a "
@@ -154,7 +160,8 @@ class SearchArgs(BaseModel):
         default_factory=list,
         description=(
             "Mood/theme terms to exclude, e.g. 'nothing bleak' -> 'bleak'. "
-            "Singular noun form, same reason as keywords. A language or "
+            "Singular noun form, with the same exceptions and for the same "
+            "reason as keywords. A language or "
             "nationality to avoid goes here alone: 'not Korean' -> 'korean'."
         ),
     )
@@ -219,7 +226,10 @@ class SearchArgs(BaseModel):
         default=None, ge=1900, le=2100, description="Earliest year."
     )
     release_year_lte: int | None = Field(
-        default=None, ge=1900, le=2100, description="Latest year."
+        default=None,
+        ge=1900,
+        le=2100,
+        description="Latest year. 'Classic' with no year named is 2009.",
     )
     recent: bool = Field(
         default=False,
@@ -643,10 +653,77 @@ OutcomeCause = Literal[SearchCause, "title_not_found"]
 
 # What the answer tool was asked to say: a question about the assistant, a
 # question back about what to watch, film and TV talk that wants no search, or
-# a decline for something that is not film or TV. Agent-internal: every kind
-# ends the turn as the same Message outcome, so the gateway never sees which it
-# was.
+# a decline for something that is not film or TV. Every kind ends the turn as
+# the same Message outcome, except a clarifying answer past the question cap
+# (graph.py's interpret_node); short of the cap a clarifying one also carries
+# the QuestionType it asked (turn.py's Message.question).
 AnswerKind = Literal["capability", "clarifying", "chat", "off_topic"]
+
+# The topics a clarifying question can be about. Code picks one per turn and
+# the model only words it: a model counts turns badly and, asked to pick at
+# random, tends to pick the same one.
+QuestionType = Literal[
+    "genre", "mood", "new_or_classic", "decade", "setting", "interest"
+]
+
+# Clarifying questions in a row before a vague message is searched as it is.
+# Fewer than the types above, so a run never runs out of unasked ones.
+MAX_QUESTIONS = 3
+
+# The throwback question's decades, by first year.
+_DECADES = (1980, 1990, 2000, 2010)
+
+# What each question is about, as the interpret prompt names it. The setting
+# and interest words are ones TMDB's /search/keyword resolved to that same tag
+# first when checked on 2026-12-18 (tmdb.py's _resolve_name takes the first
+# result); "the ocean" resolved to nothing and "ocean" to "océan", hence 'sea'
+# in SearchArgs.keywords' description and the interpret prompt; and "sport" and
+# "animal" resolved to other tags than "sports" and "animals", hence the
+# plurals' exception to that description's singular rule.
+# SearchArgs.release_year_lte's description and the interpret prompt both say
+# 'classic' is 2009; change both.
+_QUESTION_TOPICS: dict[QuestionType, str] = {
+    "genre": "a genre: comedy, thriller or sci-fi",
+    "mood": "a mood: funny, tense or feel-good",
+    "new_or_classic": "whether they want something new or a classic",
+    "decade": "whether they are up for a throwback to the {decade}s, naming the decade",
+    "setting": "a setting: space, the ocean, snow or the forest",
+    "interest": "something they are into: sports, animals or food",
+}
+
+# Its stop rule is also the interpret prompt's and AnswerArgs' "unless ... ask
+# no more"; change them together.
+_QUESTION_CAP_REACHED = (
+    f"You have asked {MAX_QUESTIONS} clarifying questions in a row: do not ask "
+    "what they want to watch again, as any kind of answer. If there is still "
+    "nothing to search on, search anyway, filling in what the message gives and "
+    "leaving the rest empty."
+)
+
+
+def pick_question(
+    asked: Sequence[str], *, rng: random.Random
+) -> tuple[QuestionType | None, str]:
+    """The topic of this turn's clarifying question, should the model ask one,
+    and the line the interpret prompt carries about it. ``asked`` is the current
+    run of questions, oldest first; a type is never asked twice in one run.
+    None, with a line forbidding another question, once the run is
+    MAX_QUESTIONS long.
+
+    Picked before the call, whatever the model then does: the type only
+    matters when the model asks, and picking after would take a second call.
+    ``rng`` is the caller's, like _interpret_system_message's ``today``, so a
+    test can seed it."""
+    if len(asked) >= MAX_QUESTIONS:
+        return None, _QUESTION_CAP_REACHED
+    choices = [t for t in get_args(QuestionType) if t not in asked]
+    question: QuestionType = rng.choice(choices)
+    topic = _QUESTION_TOPICS[question]
+    if question == "decade":
+        topic = topic.format(decade=rng.choice(_DECADES))
+    return question, (
+        f"If there is nothing to search on yet, ask one short question about {topic}."
+    )
 
 
 @dataclass
@@ -695,7 +772,9 @@ Composer = Callable[[str, OutcomeCause, str], Awaitable[ComposedReply]]
 # raising, the same trade gateway/chat.go's friendlyError() makes against
 # agent/chat.py's _error_reason().
 _RELAXED_LABELS = {
-    "keywords": "the mood",
+    # "theme" rather than "mood": keywords also carry a setting or a subject,
+    # such as "space" or "sports".
+    "keywords": "the theme",
     "last_3_months": "the release date",
     "last_6_months": "the release date",
     "last_year": "the release date",
@@ -752,7 +831,7 @@ def _nothing_found_message(
     the turn differently.
 
     On nothing_matched the copy names no constraint, deliberately: the ladder
-    may already have dropped the mood to get this page, so "drop the mood"
+    may already have dropped the theme to get this page, so "drop the theme"
     can be advice to redo what was already done; and this text becomes
     assistant history feeding the next turn's interpret call, the same hazard
     _capability_message documents below."""
@@ -2114,8 +2193,9 @@ _ANSWER_RULES = (
 # quotes are the prefixes gateway/chat.go's summarizePicks writes; a change to
 # one belongs wherever it is quoted.
 #
-# A template for the {today} and {services} slots alone, filled per call by
-# _interpret_system_message; any other brace in this prose is read as a slot.
+# A template for the {today}, {question} and {services} slots alone, filled
+# per call by _interpret_system_message; any other brace in this prose is read
+# as a slot.
 _INTERPRET_SYSTEM_PROMPT = PromptTemplate.from_template(
     _TONE
     + (
@@ -2159,7 +2239,8 @@ _INTERPRET_SYSTEM_PROMPT = PromptTemplate.from_template(
         "tonight is not willingness to pay. "
         "Call answer with kind 'clarifying', per its own description, whenever "
         "there's truly nothing to search on yet — never guess at fields "
-        "instead. "
+        "instead — unless the line about questions after these instructions "
+        "says to ask no more. "
         "Call answer with kind 'chat' for film and TV talk that is not a request "
         "for something to watch: an opinion ('is Heat any good?'), a question "
         "about a person or an era ('who directed it?', 'best decade for "
@@ -2171,11 +2252,18 @@ _INTERPRET_SYSTEM_PROMPT = PromptTemplate.from_template(
         "all — the weather, a recipe, code: one line that declines and says what "
         "you are for. A game or book adaptation is film and TV, so not this; "
         "music is off_topic unless it is a soundtrack question, which is chat. "
-        "Never ask a clarifying question twice in a row: if the assistant's last "
-        "message asked what they want to watch, search on whatever the user said "
-        "next, however vague, unless it is not about film or TV at all, which is "
-        "off_topic. A chat reply or a decline that ends by offering to find "
-        "something has not asked, whatever its punctuation, so a second "
+        "A reply to a clarifying question that still gives nothing to search "
+        "on, such as 'idk' or 'whatever', but is about film or TV, gets another "
+        "one, as the line about questions after these instructions says; one "
+        "that asks you to pick anything ('surprise me', 'just pick something') "
+        "is a search; one not about film or TV at all is off_topic. "
+        "Read a reply to a clarifying question against what was asked: "
+        "'classic' sets "
+        "release_year_lte 2009; yes to a throwback to a decade sets that "
+        "decade's year range; a setting or a subject goes in keywords, the "
+        "ocean as 'sea'. A chat reply or a decline that ends by offering to find "
+        "something is not a clarifying question, whatever its punctuation, so "
+        "a second "
         "off-topic message gets a second decline. "
         "A follow-up that asks for more of the same ('show me more', 'any "
         "others') repeats the previous request: carry that request's parameters "
@@ -2198,6 +2286,7 @@ _INTERPRET_SYSTEM_PROMPT = PromptTemplate.from_template(
         "them they have not picked any. " + _GENRE_VOCABULARY
     )
     + "\n\nToday's date: {today}"
+    + "\n\n{question}"
     + f"\n\n{PROVIDERS_HEADER}\n"
     + "{services}"
 )
@@ -2225,7 +2314,7 @@ _RANK_SYSTEM_PROMPT = _TONE + (
 
 
 def _interpret_system_message(
-    provider_names: list[str], *, today: date
+    provider_names: list[str], *, today: date, question: str
 ) -> SystemMessage:
     """The interpret call's system prompt, with the caller's own service names
     in it, so the model can name them when it answers a question about what it
@@ -2266,10 +2355,16 @@ def _interpret_system_message(
     neither picks a year. "New" is not read against it: the model sets
     SearchArgs.recent, and find_candidates() measures the window from the
     date the search node passes it.
+
+    ``question`` is pick_question's line: what a clarifying question asked this
+    turn is about, or that no more may be asked. Code-written, in the system
+    message beside the date.
     """
     names = json.dumps(provider_names)
     return SystemMessage(
-        _INTERPRET_SYSTEM_PROMPT.format(services=names, today=today.isoformat())
+        _INTERPRET_SYSTEM_PROMPT.format(
+            services=names, today=today.isoformat(), question=question
+        )
     )
 
 
@@ -2449,11 +2544,12 @@ class AnswerArgs(BaseModel):
     what they want to watch yet — no genre, mood, person, decade, or title to
     compare to; when they talk about film or TV without asking for something to
     watch ('is Heat any good?'); or when the message is not about film or TV
-    at all. Never ask a clarifying question twice in a row: if the assistant's
-    last message asked what they want to watch, search on whatever the user
-    said next, however vague, unless it is not about film or TV at all, which
-    is off_topic. A chat reply or a decline that ends by offering to find
-    something has not asked, whatever its punctuation, so a second off-topic
+    at all. A reply to a clarifying question that still gives nothing to
+    search on, but is about film or TV, gets another one, about the topic the
+    instructions name, unless the instructions say to ask no more; one not
+    about film or TV at all is off_topic. A chat
+    reply or a decline that ends by offering to find something is not a
+    clarifying question, whatever its punctuation, so a second off-topic
     message gets a second decline."""
 
     model_config = ConfigDict(title="answer")
@@ -2464,14 +2560,14 @@ class AnswerArgs(BaseModel):
             "question: say what you can do, name the user's own streaming "
             "services if the request lists them, and invite them to describe "
             "a mood or a genre. For a clarifying question: one short, natural "
-            "question fishing for what they want to watch — a genre, a mood, a "
-            "favorite film or show to riff on, who they're watching with — that "
-            "riffs rather than interrogates ('cozy night in, or something that'll "
-            "keep you up?'). For chat: your take, in character, saying only what "
-            "you are sure of, ending with a nudge toward finding something to "
-            "watch; bring up no film or show the conversation has not named, and "
-            "no count — asked how many there are, offer to pull them up instead. "
-            "For off_topic: one line that declines and says what you are for."
+            "question about the topic the instructions name, offering its "
+            "examples, that riffs rather than interrogates. For chat: your "
+            "take, in "
+            "character, saying only what you are sure of, ending with a nudge "
+            "toward finding something to watch; bring up no film or show the "
+            "conversation has not named, and no count — asked how many there "
+            "are, offer to pull them up instead. For off_topic: one line that "
+            "declines and says what you are for."
         )
     )
     kind: AnswerKind = Field(

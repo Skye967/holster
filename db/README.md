@@ -14,8 +14,10 @@ docker compose down -v && docker compose up --build
 ```
 
 Skip the `down -v` and a newly added migration never runs, so anything it
-introduced is missing — the `db-init` service then fails on the absent roles and
-the gateway will not start. That is the intended loud failure for a stale schema;
+introduced is missing. A missing role fails the `db-init` service; a missing table
+or column the gateway reads fails the gateway's startup check (`main.go`), which
+looks for the newest column the gateway reads and names it in its error. Either way
+the gateway does not start. That is the intended loud failure for a stale schema;
 `down -v` is the fix.
 
 **Supabase (hosted):** it has no auto-apply, so push explicitly. Run these from the
@@ -39,6 +41,9 @@ when the project was created, not `gateway_app`'s or `agent_ro`'s below.
 ```
 supabase db push
 ```
+
+Push before deploying a gateway that reads what the migration adds: its startup check
+refuses to start against an older schema.
 
 Never aim `--db-url` at the local compose Postgres: the entrypoint already applied
 these files without recording them in `supabase_migrations`, so the CLI treats every
@@ -110,6 +115,7 @@ messages
   conversation_id        uuid references conversations(id) on delete cascade
   role                   text               -- 'user' | 'assistant'
   content                text
+  question               text               -- clarifying question type, or null
   created_at             timestamptz
 ```
 

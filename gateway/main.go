@@ -184,7 +184,7 @@ type Handler struct {
 	// the same way as loadVerdicts/saveVerdict above.
 	loadConversation          func(ctx context.Context, userID, conversationID string) ([]historyTurn, []agentTitleRef, error)
 	loadConversationTurns     func(ctx context.Context, userID, conversationID string) ([]conversationTurn, bool, error)
-	saveMessages              func(ctx context.Context, userID, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error)
+	saveMessages              func(ctx context.Context, userID, conversationID, userText, assistantText, question string, titleRefs []agentTitleRef) (bool, error)
 	loadConversationSummaries func(ctx context.Context, userID string) ([]conversationSummary, error)
 	deleteConversation        func(ctx context.Context, userID, conversationID string) (bool, error)
 
@@ -215,7 +215,7 @@ func newHandler(kf jwt.Keyfunc, issuer, audience string, parties map[string]stru
 	agentRows agentRowsCallers,
 	loadConversation func(ctx context.Context, userID, conversationID string) ([]historyTurn, []agentTitleRef, error),
 	loadConversationTurns func(ctx context.Context, userID, conversationID string) ([]conversationTurn, bool, error),
-	saveMessages func(ctx context.Context, userID, conversationID, userText, assistantText string, titleRefs []agentTitleRef) (bool, error),
+	saveMessages func(ctx context.Context, userID, conversationID, userText, assistantText, question string, titleRefs []agentTitleRef) (bool, error),
 	loadConversationSummaries func(ctx context.Context, userID string) ([]conversationSummary, error),
 	deleteConversation func(ctx context.Context, userID, conversationID string) (bool, error),
 	webhookSecret []byte,
@@ -830,20 +830,29 @@ func main() {
 	// first request: a bad DATABASE_URL should stop a deploy, not surface as a 503
 	// to a user. A ping alone would not catch the likelier failure — compose runs
 	// migrations only when the data directory is empty, so a volume from before
-	// they existed answers fine and has no tables.
+	// they existed answers fine and has no tables. The same volume can also
+	// predate a later migration that only adds a column, which fails nothing
+	// until a query names it, so the check also asks for messages.question,
+	// from the newest migration the gateway reads. A migration that adds a
+	// column the gateway reads moves this check, and the message below, to
+	// that column.
 	startupCtx, cancelStartup := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelStartup()
 	var schemaReady bool
-	if err := db.QueryRow(startupCtx,
-		`select to_regclass('public.users') is not null`).Scan(&schemaReady); err != nil {
+	if err := db.QueryRow(startupCtx, `
+		select to_regclass('public.users') is not null
+			and exists (select 1 from information_schema.columns
+				where table_schema = 'public' and table_name = 'messages' and column_name = 'question')`,
+	).Scan(&schemaReady); err != nil {
 		log.Fatalf("database unreachable: %v", err)
 	}
 	if !schemaReady {
-		log.Fatal("database has no users table; run 'docker compose down -v' to re-seed the " +
-			"local stack, or apply migrations to your configured database (see db/README.md)")
+		log.Fatal("database schema is behind the migrations (no users table, or no messages.question " +
+			"column); run 'docker compose down -v' to re-seed the local stack, or apply migrations to " +
+			"your configured database (see db/README.md)")
 	}
 	// Runs after schemaReady on purpose: a local dev superuser connecting
-	// before migrations exist gets the friendlier "no users table" message
+	// before migrations exist gets the friendlier schema message
 	// above, not a bypass-RLS one.
 	if err := verifyRoleIsSafe(startupCtx, db); err != nil {
 		log.Fatal(err)

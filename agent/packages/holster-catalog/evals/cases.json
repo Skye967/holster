@@ -71,14 +71,60 @@
     "args": {"kind": "clarifying"}
   },
   {
-    "id": "second-vague-message-searches",
+    "id": "second-vague-message-asks-again",
     "message": "idk, whatever",
     "history": [
       {"role": "user", "text": "hey, I'm bored"},
-      {"role": "assistant", "text": "Cozy night in, or something that'll keep you up?"}
+      {"role": "assistant", "text": "Funny, tense or feel-good?", "question": "mood"}
+    ],
+    "tool": "answer",
+    "args": {"kind": "clarifying"}
+  },
+  {
+    "id": "surprise-me-after-a-question-is-a-search",
+    "message": "surprise me",
+    "history": [
+      {"role": "user", "text": "hey, I'm bored"},
+      {"role": "assistant", "text": "Comedy, thriller or sci-fi?", "question": "genre"}
     ],
     "tool": "search_catalog",
     "args": {}
+  },
+  {
+    "id": "third-vague-message-asks-again",
+    "message": "not sure",
+    "history": [
+      {"role": "user", "text": "hey, I'm bored"},
+      {"role": "assistant", "text": "Funny, tense or feel-good?", "question": "mood"},
+      {"role": "user", "text": "idk, whatever"},
+      {"role": "assistant", "text": "Comedy, thriller or sci-fi?", "question": "genre"}
+    ],
+    "tool": "answer",
+    "args": {"kind": "clarifying"}
+  },
+  {
+    "id": "fourth-vague-message-searches-on-nothing",
+    "message": "dunno, a show I guess",
+    "history": [
+      {"role": "user", "text": "hey, I'm bored"},
+      {"role": "assistant", "text": "Funny, tense or feel-good?", "question": "mood"},
+      {"role": "user", "text": "idk, whatever"},
+      {"role": "assistant", "text": "Comedy, thriller or sci-fi?", "question": "genre"},
+      {"role": "user", "text": "not sure"},
+      {"role": "assistant", "text": "Something new, or a classic?", "question": "new_or_classic"}
+    ],
+    "tool": "search_catalog",
+    "args": {"media_type": "tv", "genres": [], "keywords": []}
+  },
+  {
+    "id": "a-setting-answer-is-a-keyword",
+    "message": "space",
+    "history": [
+      {"role": "user", "text": "hey, I'm bored"},
+      {"role": "assistant", "text": "Space, the ocean, snow or the forest?", "question": "setting"}
+    ],
+    "tool": "search_catalog",
+    "args": {"keywords": ["space"]}
   },
   {
     "id": "off-topic",

@@ -532,7 +532,7 @@ def test_a_widened_search_on_the_wire() -> None:
             "type": "results",
             "kind": "search",
             "relaxed": ["keywords"],
-            "note": "Nothing left that matches exactly, so I widened past the mood.",
+            "note": "Nothing left that matches exactly, so I widened past the theme.",
             "picks": [_PICK],
         },
         {"type": "done"},
@@ -571,6 +571,40 @@ def test_an_answer_on_the_wire() -> None:
         {"type": "message", "text": "Hi there."},
         {"type": "done"},
     ]
+
+
+def test_a_clarifying_question_on_the_wire_names_its_type() -> None:
+    events = _wire_turn(scripted(answer_call("Comedy?", "clarifying")), FakeTMDB())
+
+    assert events[0]["type"] == "message"
+    # Which type is the library's pick; the wire only has to carry it.
+    assert isinstance(events[0]["question"], str) and events[0]["question"]
+    assert events[1:] == [{"type": "done"}]
+
+
+def test_the_question_types_in_history_reach_the_turn() -> None:
+    """Three questions in a row, as the gateway sends them back, and the
+    model's fourth is replaced by a search: the marker survived the request's
+    parse and chat.py's hand-off of the history to the turn."""
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
+    history = []
+    for question in ("genre", "mood", "decade"):
+        history.append({"role": "user", "text": "idk"})
+        history.append({"role": "assistant", "text": "?", "question": question})
+    req = ChatRequest.model_validate(
+        {
+            "message": "idk",
+            "watch_region": "US",
+            "watch_providers": [8],
+            "history": history,
+        }
+    )
+    model = scripted(answer_call("Comedy?", "clarifying"), rank_reply(101))
+
+    events = asyncio.run(_collect(req, fake_tmdb.client(), model))
+
+    assert [e["type"] for e in events] == ["intent", "results", "done"]
 
 
 def test_a_turn_with_nothing_found_on_the_wire() -> None:

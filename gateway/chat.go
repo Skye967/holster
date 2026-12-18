@@ -467,6 +467,9 @@ type outboundEvent struct {
 type historyTurn struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
+	// Mirrors holster_catalog's Turn.question; passed through unread, and
+	// absent when empty.
+	Question string `json:"question,omitempty"`
 }
 
 // turnRecord is how a finished runTurn reports back to the connection's
@@ -492,6 +495,8 @@ type turnRecord struct {
 	ok            bool // false on error/cancel: nothing worth remembering happened
 	userText      string
 	assistantText string
+	// historyTurn's Question for the assistant side; "" on a results turn.
+	question string
 	// The tmdb_id/media_type pairs shown, from a "results" event; nil for a
 	// "message" turn, which showed no picks.
 	titleRefs []agentTitleRef
@@ -515,6 +520,10 @@ type turnRecord struct {
 // holster_catalog/catalog_tool.py's _INTERPRET_SYSTEM_PROMPT). At two, the original
 // request fell out of the window on the third exchange and "show me more"
 // became "show me anything".
+//
+// Must stay ≥ holster_catalog's MAX_QUESTIONS (catalog_tool.py): the question
+// cap counts the clarifying questions the conversation ends on from this
+// window, so a smaller one never reaches the cap.
 const maxHistoryExchanges = 5
 
 // The history window, in messages: what windowHistory forwards to the agent
@@ -717,7 +726,7 @@ func (h *Handler) runChatConnection(ctx context.Context, conn *websocket.Conn, u
 		}
 		guestHistory = windowHistory(append(guestHistory,
 			historyTurn{Role: "user", Text: rec.userText},
-			historyTurn{Role: "assistant", Text: rec.assistantText}))
+			historyTurn{Role: "assistant", Text: rec.assistantText, Question: rec.question}))
 	}
 
 	inbound := make(chan inboundMessage)
@@ -1017,7 +1026,7 @@ func (h *Handler) finishTurn(dbCtx, eventCtx context.Context, userID string, rec
 	// — and the simpler design shipped cleanly beats the complex one shipped
 	// badly.
 	saveCtx, cancel := context.WithTimeout(dbCtx, provisionTimeout)
-	created, err := h.saveMessages(saveCtx, userID, rec.conversation, rec.userText, rec.assistantText, rec.titleRefs)
+	created, err := h.saveMessages(saveCtx, userID, rec.conversation, rec.userText, rec.assistantText, rec.question, rec.titleRefs)
 	cancel()
 	if err != nil {
 		// A conversation id this session can't write into (foreign, or
@@ -1375,6 +1384,7 @@ func (h *Handler) runTurn(
 				rec.ok = true
 				rec.userText = text
 				rec.assistantText = summary
+				rec.question = ""
 				rec.titleRefs = make([]agentTitleRef, len(ev.Picks))
 				for i, p := range ev.Picks {
 					rec.titleRefs[i] = agentTitleRef{TMDBID: p.TMDBID, MediaType: p.MediaType}
@@ -1395,6 +1405,7 @@ func (h *Handler) runTurn(
 			rec.ok = true
 			rec.userText = text
 			rec.assistantText = ev.Text
+			rec.question = ev.Question
 			// Not reachable today (agent/chat.py emits "results" xor
 			// "message" per turn) but cheap to keep correct: without this,
 			// a "results" event followed by a "message" event in the same
@@ -1793,7 +1804,9 @@ type agentEvent struct {
 	Relaxed []string        `json:"relaxed,omitempty"`
 	Note    string          `json:"note,omitempty"`
 	Text    string          `json:"text,omitempty"`
-	Reason  string          `json:"reason,omitempty"`
+	// On a clarifying "message" alone; becomes historyTurn's Question.
+	Question string `json:"question,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // agentCaller is the injection seam for the agent HTTP call — same shape as
