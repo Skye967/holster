@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Holster is chat-driven search and recommendation across the streaming services a user
+Holster is search and recommendation across the streaming services a user
 subscribes to. [README.md](README.md) says how to run it, and
 [ARCHITECTURE.md](ARCHITECTURE.md) how it works and why.
 

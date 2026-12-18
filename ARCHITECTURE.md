@@ -11,7 +11,7 @@ flowchart TD
     W -->|REST| G
     G <-->|"public keys, webhooks"| C
     G -->|"read + write"| DB[("PostgreSQL<br/>Supabase")]
-    G -->|"HTTP, streamed reply"| A
+    G -->|"HTTP, chat replies streamed"| A
     subgraph private ["Private network, no public address"]
         A["agent<br/>Python, LangGraph"]
     end
@@ -25,6 +25,8 @@ Each service builds and deploys independently.
 
 Search and recommendation across the streaming services a user actually subscribes to.
 Every service recommends from its own catalog; Holster recommends across all of them.
+A chat answers a typed question, and the home page is a browse page of fixed rows for
+when the user has none.
 
 ## Components
 
@@ -32,7 +34,7 @@ Every service recommends from its own catalog; Holster recommends across all of 
 |---|---|---|
 | `web` | TypeScript | UI, Clerk session |
 | `gateway` | Go | Holster's only public API. Verifies session, owns all writes |
-| `agent` | Python | LangGraph turn, TMDB catalog tools |
+| `agent` | Python | LangGraph turn, TMDB catalog tools, browse rows |
 
 Three services and a database. There is no OAuth anywhere in the system: the streaming
 services publish none, so there is nothing to connect to, and adding a provider that did
@@ -188,6 +190,89 @@ the agent needs every verdict to answer "has this user judged this title", and e
 shown title to keep from re-offering one, so a cap on either quietly expires that
 guarantee — for the heaviest users, and for the longest conversations.
 
+## Flow: browsing
+
+```
+web     → gateway   row id, a page for "See all", a guest's ticked services
+gateway → db        load country and subscriptions (account; not for the row list)
+gateway → agent     row id + region + services
+agent   → tmdb      discover, unless the row is cached
+agent   → gateway   slim cards
+gateway → web       slim cards
+```
+
+**A row is a search written in code.** `holster_catalog/rows.py` holds the table: `ROWS`
+in page order, and `PICK_POOL`, the rows "Today's pick" chooses from. The browser names a
+row by id and never sends a search, so a row's vote minimum and how many TMDB requests it
+costs are not a caller's to set, and a row may use filters the chat model cannot, such as
+a vote ceiling. No row reaches a model, and a row adds no free text to what reaches TMDB:
+even a keyword is an id in the table. The table is the same kind of bound as the agent's
+fixed menu of tools, with the browser choosing from it rather than the model. A row can
+have a season, and `row_list()` leaves it off the page outside it.
+
+A row's cards are slim: poster, title, year and rating, all from the discover call, with
+no per-title lookup. A title with no poster is left out. Opening a card fetches its
+details then, through the agent's `POST /titles`, the call the watchlist makes.
+
+**The browse day.** `browse_day()` turns over at 10:00 UTC (`BROWSE_DAY_OFFSET`), not at
+midnight, which is early evening in New York. Every date the rows use comes from it: the
+shuffle, the pick, a season, and the release window of "Popular new".
+
+**The pool and the daily shuffle.** A shuffled row reads its pool, up to `POOL_PAGES`
+pages in its own order, orders them by a hash of the browse day, the row id and each
+title's id, and shows the first `PAGE_SIZE`. Callers with the same region and services on
+the same browse day get the same cards, until the row is fetched again. A row whose
+heading promises an order ("Popular new", "Critically acclaimed", "Newest") is not
+shuffled and reads page 1. "See all" (`row_page()`) pages a
+row's whole list in its own order, never shuffled. `row_cards()` answers `PICK_ID` with
+the first of `PICK_TRIES` pool rows, chosen by the browse day and the same for everyone,
+that has `MIN_ROW_CARDS` cards on the caller's services. The page hides a row with fewer;
+a row is never widened to fill.
+
+**The row cache.** `RowCache` keeps what a row fetched, not what it showed, for
+`ROW_TTL`, keyed on row id, region and the sorted service list, plus the browse day for a
+row with a release window, since the day is part of its search. The shuffle runs after
+the cache, so a new browse day reorders a row without fetching it again. An expired row
+is fetched again, not served stale. A "See all" page inside a cached pool is read from
+it; any other page is fetched and not kept. The cache lives in the agent's process,
+which runs one worker (`agent/main.py`'s `uvicorn.run`); a second worker would keep a
+cache of its own.
+
+**Routes at each layer.**
+
+| Web function (`web/src/lib/rows.ts`) | Gateway, account | Gateway, guest | Agent |
+|---|---|---|---|
+| `fetchRows` | `GET /api/rows` | `GET /guest/rows` | `GET /rows` |
+| `fetchRowCards` | `POST /api/rows/cards` | `POST /guest/rows/cards` | `POST /rows/cards` |
+| `fetchRowPage` | `POST /api/rows/page` | `POST /guest/rows/page` | `POST /rows/page` |
+| `fetchTitleDetails` | `POST /api/titles/details` | `POST /guest/titles/details` | `POST /titles` |
+
+The row list depends on neither region nor services, so no route for it reads a table.
+The account routes for cards, pages and details read region and services from the
+database and refuse a body that sends services. The guest routes take services from the
+body and use `guestRegion`. The gateway checks a row id's shape; which ids exist is the
+agent's to say.
+
+**Two limiters.** `gateway/rows.go`'s rows limiter (`defaultRowRateBurst`, then
+`defaultRowRateLimit`), which the list, cards and pages share, and `gateway/details.go`'s
+(`defaultDetailsRateBurst`, then `defaultDetailsRateLimit`). Each is per caller, keyed on
+the Clerk user id or `guestIP`, separate from each other and from the results page's,
+and neither counts toward a guest's turn cap. They are sized on TMDB cost: a shuffled row
+the agent has not cached is up to 5 calls, "Today's pick" up to 15 and a title's details
+about 2, on one TMDB client every chat turn shares, where TMDB allows about 40 a second
+for all of Holster. The rows burst is one visit, the list and its rows. The refill of one
+a second is the bound that matters: the row cache is keyed on services, which a guest
+chooses, so a caller changing them on every request misses the cache every time, and
+the refill holds it to about 5 TMDB calls a second, 15 on the pick. The browser retries
+a 429 on the row list and a row's cards once a second, up to `MAX_RETRIES` times
+(`retryRateLimited` in `web/src/lib/rows.ts`); See all and details do not retry.
+
+**Why the browser fetches the rows itself.** The rows are a client component
+(`web/src/components/browse/`) that requests each row when it comes near the screen.
+Built on the web server, every guest's rows would reach the gateway from the web server's
+one address, and `guestIP` would put all guests in one rows bucket. Guests behind one
+network still share a bucket.
+
 ## Where taste comes from
 
 Holster has no external taste signal — no listening history, no cross-service viewing
@@ -271,7 +356,9 @@ the rule it depends on and then cites this section, never the citation alone.
   told. Nothing is left silently unresolved.
 - **Degrade rather than fail wherever there is stored data.** The provider cache keeps
   the picker working while TMDB is down. The chat is the exception: it cannot degrade,
-  so if the model is unreachable, say so.
+  so if the model is unreachable, say so. The browse page degrades row by row: a row
+  past `ROW_TTL` is fetched again, not served stale, and one that can't load is left off
+  while the others show; only a page with no rows left says which it was.
 
 ## Security properties
 
