@@ -10,8 +10,8 @@ in code"). No model is involved.
   is not cached costs up to ``POOL_PAGES`` requests, and the pick up to
   ``PICK_TRIES`` rows' worth, where a page of enriched picks costs about two
   per title. A title with no poster is left out, since a card is its poster.
-- **The browse day.** Every date here comes from ``browse_day()``: the
-  shuffle's seed, the pick, a season and a release window.
+- **The browse day.** Every date here comes from ``browse_day()``: a
+  shuffled row's order, the pick, a season and a release window.
 - **What a row fetched is cached, not what it showed.** ``RowCache`` keeps a
   row's pages for ``ROW_TTL``, shared by every caller with the same region and
   services. The shuffle runs on them afterwards, so a new browse day reorders
@@ -22,6 +22,7 @@ in code"). No model is involved.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -50,7 +51,7 @@ from holster_catalog.tmdb import (
 BROWSE_DAY_OFFSET = timedelta(hours=10)
 
 # How many pages of a shuffled row are read before shuffling: its first 100
-# titles by vote count.
+# titles in the row's own order.
 POOL_PAGES = 5
 
 # Below this a row cannot fill a screen, so a caller should not show it. Here
@@ -72,6 +73,14 @@ POPULAR_NEW_DAYS = 91
 # the user's services, and at a few hundred votes a quarter of its first 20
 # were recent releases few people had rated.
 ACCLAIMED_MIN_VOTES = 1000
+
+# The hidden gem rows: well rated, by enough people to trust the rating, and
+# too few to be famous. Each row's ceiling is in the table. Measured in
+# December 2026 on six large US services, these matched 1,235 movies and
+# 1,014 shows, and a 100-vote minimum let clips and specials into the shows
+# row.
+HIDDEN_GEM_MIN_RATING = 7.0
+HIDDEN_GEM_MIN_VOTES = 200
 
 # How long a fetched row is served before it is fetched again. This is the
 # library's only cache with a time limit: TMDBClient's person, keyword and
@@ -109,6 +118,8 @@ class Row:
     recent_days: int | None = None
     sort_by: DiscoverSort = "vote_count.desc"
     min_vote_count: int | None = None
+    max_vote_count: int | None = None
+    min_vote_average: float | None = None
     # A row whose heading promises an order ("Newest", "Critically acclaimed")
     # is not shuffled.
     shuffled: bool = False
@@ -180,10 +191,13 @@ ROWS: tuple[Row, ...] = (
     ),
     Row("newest-shows", "Newest shows", "tv", sort_by="newest"),
     Row(
-        "sci-fi-movies",
-        "Sci-fi movies",
+        "hidden-gem-movies",
+        "Hidden gem movies",
         "movie",
-        genres=("science fiction",),
+        sort_by="vote_average.desc",
+        min_vote_count=HIDDEN_GEM_MIN_VOTES,
+        max_vote_count=2000,
+        min_vote_average=HIDDEN_GEM_MIN_RATING,
         shuffled=True,
     ),
 )
@@ -276,6 +290,23 @@ PICK_POOL: tuple[Row, ...] = (
         "World cinema",
         "movie",
         original_languages=("fr", "es", "de", "it", "ja", "ko", "zh", "hi", "pt", "sv"),
+        shuffled=True,
+    ),
+    Row(
+        "sci-fi-movies",
+        "Sci-fi movies",
+        "movie",
+        genres=("science fiction",),
+        shuffled=True,
+    ),
+    Row(
+        "hidden-gem-shows",
+        "Hidden gem shows",
+        "tv",
+        sort_by="vote_average.desc",
+        min_vote_count=HIDDEN_GEM_MIN_VOTES,
+        max_vote_count=1000,
+        min_vote_average=HIDDEN_GEM_MIN_RATING,
         shuffled=True,
     ),
 )
@@ -498,6 +529,8 @@ async def _discover(
         ),
         sort_by=row.sort_by,
         min_vote_count=row.min_vote_count,
+        max_vote_count=row.max_vote_count,
+        min_vote_average=row.min_vote_average,
         page=page,
     )
 
@@ -558,9 +591,9 @@ async def _cards(
     """A row's cards for the browse day at ``now``, and TMDB's count for its
     whole search.
 
-    The shuffle is seeded on the browse day and the row id, so two callers
-    with the same region and services get the same cards, and fetching the
-    pool again changes them only if TMDB's answer changed."""
+    A shuffled row is ordered by a hash of the browse day, the row id and
+    each title's id, so two callers with the same region and services get
+    the same cards."""
     day = browse_day(now)
     pool = await cache.get(
         _pool_key(row, day, watch_region, watch_providers),
@@ -571,7 +604,17 @@ async def _cards(
     # and a title whose place changes between them can be on two.
     cards = list({c["tmdb_id"]: c for page in pool.pages for c in page}.values())
     if row.shuffled:
-        random.Random(f"{day.isoformat()}:{row.id}").shuffle(cards)
+        # Ordered by a hash of the day, the row and the title, not shuffled
+        # in place: each title's place then depends on nothing else. TMDB
+        # documents no order for ties, and a row sorted by rating has them,
+        # so a fetch can return the pool in another order or with a tied
+        # title in or out. Every other title keeps its order either way, and
+        # each title in or out changes at most one card.
+        cards.sort(
+            key=lambda c: hashlib.sha256(
+                f"{day.isoformat()}:{row.id}:{c['tmdb_id']}".encode()
+            ).digest()
+        )
     return cards[:PAGE_SIZE], pool.total_results
 
 
@@ -671,7 +714,9 @@ async def row_page(
     A page row_cards() already fetched into ``cache`` is answered from there.
     Any other is fetched and not kept. So a cached page can be up to ROW_TTL
     older than the fetched one after it, and a title whose place changed in
-    between can be on both or on neither.
+    between can be on both or on neither. On a row sorted by rating that can
+    happen between two fresh pages too, since TMDB documents no order for
+    ties.
 
     ``row_id`` is a row's own, not PICK_ID. No providers is an empty page. An
     unknown row id raises ValueError, and a TMDB failure raises."""

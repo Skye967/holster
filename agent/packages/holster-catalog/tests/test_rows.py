@@ -150,11 +150,19 @@ def test_every_rows_genres_exist_for_its_media_type() -> None:
             assert is_genre_resolved(row.media_type, name), (row.id, name)
 
 
-def test_a_shuffled_row_sorts_by_vote_count() -> None:
-    """Its pool is its first hundred by vote count."""
+def test_a_row_sorted_by_rating_sets_its_own_vote_minimum() -> None:
+    """The rating sort's own floor is sized for a narrow chat search; across a
+    whole catalog it lets in titles few people have rated."""
     for row in ROWS + PICK_POOL:
-        if row.shuffled:
-            assert row.sort_by == "vote_count.desc", row.id
+        if row.sort_by == "vote_average.desc":
+            assert row.min_vote_count is not None, row.id
+
+
+def test_a_row_sorted_by_newest_is_not_shuffled() -> None:
+    """Its heading promises an order."""
+    for row in ROWS + PICK_POOL:
+        if row.sort_by == "newest":
+            assert not row.shuffled, row.id
 
 
 def test_a_season_starts_before_it_ends() -> None:
@@ -186,7 +194,7 @@ def test_the_row_list_out_of_season_is_sixteen_rows_in_table_order() -> None:
         "Documentary series",
         "90s throwback movies",
         "Newest shows",
-        "Sci-fi movies",
+        "Hidden gem movies",
         "Today's pick",
     ]
     assert listed[2] == {"id": "comedy-movies", "heading": "Comedy movies"}
@@ -255,6 +263,48 @@ def test_the_shuffle_holds_for_a_day_and_changes_the_next() -> None:
 
     assert morning == night
     assert morning != next_day
+
+
+def test_a_pool_in_another_order_shuffles_the_same() -> None:
+    """TMDB documents no order for ties, so a fetch can return the same
+    titles in another order."""
+    ascending, descending = FakeTMDB(), FakeTMDB()
+    ascending.pages("/discover/movie", *full_pool())
+    descending.pages(
+        "/discover/movie",
+        *(
+            page(*range(stop, stop - PAGE_SIZE, -1), total_results=4000)
+            for stop in range(100, 0, -PAGE_SIZE)
+        ),
+    )
+
+    assert ids(cards(ascending, "hidden-gem-movies")) == ids(
+        cards(descending, "hidden-gem-movies")
+    )
+
+
+def test_a_title_out_of_the_pool_changes_one_card() -> None:
+    """A title tied at the pool's edge can be in one fetch and not the next."""
+    full, short = FakeTMDB(), FakeTMDB()
+    full.pages("/discover/movie", *full_pool())
+    a = ids(cards(full, "hidden-gem-movies"))
+    gone = a[0]
+    short.pages(
+        "/discover/movie",
+        *(
+            page(
+                *(i for i in range(start, start + PAGE_SIZE) if i != gone),
+                total_results=4000,
+            )
+            for start in range(1, 100, PAGE_SIZE)
+        ),
+    )
+
+    b = ids(cards(short, "hidden-gem-movies"))
+
+    assert set(a) - set(b) == {gone}
+    assert len(set(b) - set(a)) == 1
+    assert [x for x in a if x in b] == [x for x in b if x in a]
 
 
 def test_two_rows_shuffle_differently_on_one_day() -> None:
@@ -425,6 +475,32 @@ def test_a_world_row_sends_its_languages(row_id: str) -> None:
 
     params = fake.params_for(f"/discover/{row.media_type}")
     assert params["with_original_language"] == "|".join(row.original_languages)
+
+
+@pytest.mark.parametrize(
+    ("row_id", "path", "ceiling"),
+    [
+        ("hidden-gem-movies", "/discover/movie", "2000"),
+        ("hidden-gem-shows", "/discover/tv", "1000"),
+    ],
+)
+def test_a_hidden_gem_row_sends_its_rating_and_vote_band(
+    row_id: str, path: str, ceiling: str
+) -> None:
+    fake = FakeTMDB()
+
+    cards(fake, row_id)
+
+    params = fake.params_for(path)
+    assert params["sort_by"] == "vote_average.desc"
+    assert params["vote_average.gte"] == "7.0"
+    assert params["vote_count.gte"] == "200"
+    assert params["vote_count.lte"] == ceiling
+    assert "without_genres" not in params
+
+
+def test_sci_fi_movies_and_hidden_gem_shows_are_in_the_pool() -> None:
+    assert {"sci-fi-movies", "hidden-gem-shows"} <= {row.id for row in PICK_POOL}
 
 
 # --- the pick ---------------------------------------------------------------

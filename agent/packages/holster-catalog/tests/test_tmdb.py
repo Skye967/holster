@@ -192,6 +192,31 @@ def test_a_vote_minimum_replaces_the_sorts_floor() -> None:
     assert fake.params_for("/discover/tv")["vote_count.gte"] == "0"
 
 
+def test_a_vote_ceiling_and_rating_minimum_reach_tmdb() -> None:
+    fake = FakeTMDB()
+    run(
+        fake.client().discover_page(
+            media_type="movie",
+            watch_region="US",
+            max_vote_count=2000,
+            min_vote_average=7.0,
+        )
+    )
+    params = fake.params_for("/discover/movie")
+    assert params["vote_count.lte"] == "2000"
+    assert params["vote_average.gte"] == "7.0"
+
+
+def test_a_search_sends_no_vote_ceiling_or_rating_minimum() -> None:
+    """discover(), which chat's search calls, takes neither. The results
+    page's guard is DiscoverQuery, tested in test_catalog_tool."""
+    fake = FakeTMDB()
+    run(fake.client().discover(media_type="movie", watch_region="US"))
+    params = fake.params_for("/discover/movie")
+    assert "vote_count.lte" not in params
+    assert "vote_average.gte" not in params
+
+
 def test_any_of_several_original_languages_matches() -> None:
     """A repeated code is sent once."""
     fake = FakeTMDB()
@@ -251,6 +276,56 @@ def test_a_negative_vote_minimum_is_rejected() -> None:
             FakeTMDB()
             .client()
             .discover_page(media_type="movie", watch_region="US", min_vote_count=-1)
+        )
+
+
+@pytest.mark.parametrize(
+    ("floor", "ceiling"),
+    [
+        ({"min_vote_count": 200}, 199),
+        ({"sort_by": "vote_average.desc"}, MIN_VOTE_COUNT_TOP_RATED["tv"] - 1),
+        ({"released_since": date(2026, 1, 1)}, MIN_VOTE_COUNT_NEWEST - 1),
+        ({}, -1),
+    ],
+)
+def test_a_vote_ceiling_below_the_floor_is_rejected(
+    floor: dict[str, Any], ceiling: int
+) -> None:
+    """The floor can be the caller's, or the one the sort or released_since
+    sets. With none it is 0."""
+    with pytest.raises(ValueError, match="at least the vote floor"):
+        run(
+            FakeTMDB()
+            .client()
+            .discover_page(
+                media_type="tv", watch_region="US", max_vote_count=ceiling, **floor
+            )
+        )
+
+
+def test_a_vote_ceiling_equal_to_the_floor_is_sent() -> None:
+    fake = FakeTMDB()
+    run(
+        fake.client().discover_page(
+            media_type="movie",
+            watch_region="US",
+            min_vote_count=200,
+            max_vote_count=200,
+        )
+    )
+    params = fake.params_for("/discover/movie")
+    assert params["vote_count.gte"] == params["vote_count.lte"] == "200"
+
+
+@pytest.mark.parametrize("rating", [-0.1, 10.1])
+def test_a_rating_minimum_outside_zero_to_ten_is_rejected(rating: float) -> None:
+    with pytest.raises(ValueError, match="min_vote_average"):
+        run(
+            FakeTMDB()
+            .client()
+            .discover_page(
+                media_type="movie", watch_region="US", min_vote_average=rating
+            )
         )
 
 

@@ -5,6 +5,29 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.11.0 - 2026-12-17
+
+### Added
+
+- `TMDBClient.discover_page()` takes `max_vote_count`, a vote ceiling, and
+  `min_vote_average`, a rating minimum out of 10. Like `min_vote_count` they are for the
+  browse rows; `discover()`, `SearchArgs` and `ResultsPageRequest` do not take them. A
+  ceiling below the vote floor, the caller's or the one the sort or `released_since`
+  sets, raises `ValueError`.
+- Two hidden gem rows, rated 7.0 or more and shuffled daily from their first 100 by
+  rating: "Hidden gem movies" (200 to 2,000 votes), in the row list, and "Hidden gem
+  shows" (200 to 1,000 votes), which "Today's pick" can choose.
+
+### Changed
+
+- "Hidden gem movies" takes "Sci-fi movies"' place in the row list. "Sci-fi movies"
+  and "Hidden gem shows" join the rows "Today's pick" chooses from, so the pick for a
+  given day changes. `sci-fi-movies` still answers `row_cards()` and `row_page()`.
+- A shuffled row orders its pool by a hash of the browse day, the row and each title,
+  in place of a seeded shuffle. A fetch that returns the pool in another order shows
+  the same cards, and each title in or out changes at most one card. Every
+  shuffled row's cards for the day change once when this ships.
+
 ## 0.10.0 - 2026-12-17
 
 ### Added
