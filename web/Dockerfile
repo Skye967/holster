@@ -2,10 +2,10 @@
 # with bun (this repo's package manager, per ../CLAUDE.md), then copy only the
 # standalone output into a clean runtime image.
 #
-# Pinned to 1.4.2, not package.json's 1.3.13: that version segfaults running
-# Next's compiled Turbopack runtime under bun on Linux/arm64 (reproduces in this
-# image; not a musl-vs-glibc issue, and doesn't reproduce on macOS). 1.4.2 is
-# lockfile-compatible and builds clean — bump package.json's pin separately.
+# Must match package.json's packageManager, which CI checks. Not
+# 1.3.13: that version segfaults running Next's compiled Turbopack runtime
+# under bun on Linux (reproduces in this image; not a musl-vs-glibc
+# issue, and doesn't reproduce on macOS).
 #
 # Shared by both FROMs below so a version bump can't update one and miss the
 # other.

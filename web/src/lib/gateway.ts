@@ -17,6 +17,10 @@ export const GATEWAY_CALL_TIMEOUT_MS = 10000
 // can't drift between call sites (streaming-picker.tsx, chat-socket.ts).
 export const SESSION_EXPIRED_TEXT = "Your session ended — reload the page"
 
+// The one user-facing message for a gateway 429 (RowsRateLimitedError,
+// ResultsRateLimitedError): a wait, not a failure.
+export const RATE_LIMITED_TEXT = "One moment — try again in a second."
+
 // Shared fallback for a gatewayFetch call's catch block. Not a general
 // error-to-text mapper: a call site with its own typed errors
 // (VerdictLockedError, VerdictStaleError) checks those first and passes the

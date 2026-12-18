@@ -15,7 +15,8 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Holster",
-  description: "A unified AI chat interface over the apps you already use.",
+  description:
+    "Search and recommendation across the streaming services you actually subscribe to.",
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

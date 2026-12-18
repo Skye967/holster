@@ -21,7 +21,7 @@ names; `.github/workflows/ci.yml` runs the same checks and a few more.
 
 ```bash
 bun run dev
-bun run lint && bun test && bun run build
+bun run lint && bun run format:check && bun test && bun run build
 ```
 
 `gateway/`: Go. The database tests skip unless `TEST_DATABASE_URL` is set, and need

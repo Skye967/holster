@@ -17,7 +17,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
-import { gatewayErrorText } from "@/lib/gateway"
+import { RATE_LIMITED_TEXT, gatewayErrorText } from "@/lib/gateway"
 import {
   ResultsRateLimitedError,
   ResultsRejectedError,
@@ -143,7 +143,7 @@ function ResultsBrowser({
             page: n,
             text:
               err instanceof ResultsRateLimitedError
-                ? "One moment — try again in a second."
+                ? RATE_LIMITED_TEXT
                 : gatewayErrorText(
                     err,
                     "Couldn't load these results — try again",

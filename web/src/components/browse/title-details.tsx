@@ -10,8 +10,12 @@ import { TitleCard, type VerdictProps } from "@/components/chat/title-card"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { AgentPick } from "@/lib/chat-socket"
-import { gatewayErrorText } from "@/lib/gateway"
-import { fetchTitleDetails, type RowCard } from "@/lib/rows"
+import { RATE_LIMITED_TEXT, gatewayErrorText } from "@/lib/gateway"
+import {
+  fetchTitleDetails,
+  RowsRateLimitedError,
+  type RowCard,
+} from "@/lib/rows"
 import { verdictKey } from "@/lib/verdicts"
 
 export interface TitleDetailsProps extends VerdictProps {
@@ -42,7 +46,12 @@ export function TitleDetails({
         if (!cancelled) setPick(data)
       })
       .catch((err) => {
-        if (!cancelled) setError(gatewayErrorText(err, "Couldn't load details"))
+        if (cancelled) return
+        setError(
+          err instanceof RowsRateLimitedError
+            ? RATE_LIMITED_TEXT
+            : gatewayErrorText(err, "Couldn't load details"),
+        )
       })
     return () => {
       cancelled = true
