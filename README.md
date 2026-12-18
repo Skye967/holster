@@ -5,7 +5,9 @@ Search and recommendation across the streaming services you actually subscribe t
 Every streaming service recommends only from its own catalog. Netflix won't tell you
 that the film you'd love is on Hulu, so you pay for four services and still scroll for
 twenty minutes. Holster puts one conversation in front of all of them: tick the services
-you have, say what you're in the mood for, and get titles you can watch tonight.
+you have, say what you're in the mood for, and get titles you can watch tonight. With
+nothing in mind, the home page is rows of titles across those services, the way a
+streaming app shows its own.
 
 **Try it:** <https://holster.up.railway.app>. No account needed.
 
@@ -20,7 +22,7 @@ flowchart TD
     W -->|REST| G
     G <-->|"public keys, webhooks"| C
     G -->|"read + write"| DB[("PostgreSQL<br/>Supabase")]
-    G -->|"HTTP, streamed reply"| A
+    G -->|"HTTP, chat replies streamed"| A
     subgraph private ["Private network, no public address"]
         A["agent<br/>Python, LangGraph"]
     end
@@ -30,8 +32,9 @@ flowchart TD
 
 The gateway checks who is asking, loads their context and owns every database write. The
 agent turns the message into TMDB queries and ranks what comes back. It keeps no
-conversation state between turns. [ARCHITECTURE.md](ARCHITECTURE.md) covers request flows, trust boundaries
-and the data model.
+conversation state between turns. It also serves the browse rows, each a search written
+in code, with no model call. [ARCHITECTURE.md](ARCHITECTURE.md) covers request flows,
+trust boundaries and the data model.
 
 ## Quick start
 
@@ -114,7 +117,8 @@ can do:
 - **Spotify and YouTube as taste signals.** Built, then cut: a whole credential system to
   protect a weak signal, since music taste says little about film taste. Ratings inside
   the app replaced it. *Revisit:* if those prove too sparse for new users.
-- **A sign-in wall.** Picking services and chatting need no identity, so guests get both.
+- **A sign-in wall.** Picking services, browsing and chatting need no identity, so guests
+  get all three.
   *Revisit:* if guests are mostly abuse, or accounts gain a country setting (guests
   are fixed to the US).
 
