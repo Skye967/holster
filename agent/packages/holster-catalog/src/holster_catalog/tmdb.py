@@ -18,8 +18,9 @@ about:
   filters by service. Name search does not: ``/search/multi`` takes no region,
   and the availability step that follows it carries one. ``discover``'s
   ``vote_count.gte`` floor follows the sort, and only a browse row
-  (``rows.py``) sets its own; subscription matching is ``flatrate`` only,
-  kept separate from the ``rent|buy`` a caller has to ask for by name. The
+  (``rows.py``) sets its own floor, a vote ceiling or a rating minimum;
+  subscription matching is ``flatrate`` only, kept separate from the
+  ``rent|buy`` a caller has to ask for by name. The
   one URL that arrives whole rather than built here — a title's watch page —
   is dropped unless it is https.
 - **"Nothing matched" vs "something broke."** No results is an empty list, never
@@ -739,6 +740,8 @@ class TMDBClient:
         sort_by: DiscoverSort = "vote_count.desc",
         monetization: Monetization = "subscription",
         min_vote_count: int | None = None,
+        max_vote_count: int | None = None,
+        min_vote_average: float | None = None,
         keyword_ids: list[int] | None = None,
         page: int = 1,
     ) -> DiscoverPage:
@@ -768,11 +771,14 @@ class TMDBClient:
 
         ``min_vote_count`` replaces whichever floor the sort or
         ``released_since`` would set, and sets one where there is none.
-        ``keyword_ids`` are TMDB keyword IDs sent as they are, any of them
-        matching as with ``keywords``; they and ``keywords`` write the same
-        parameter, so passing both raises. Both are for rows.py's table, whose
-        numbers are written in code. A search filled in by a model or a
-        browser cannot reach them: discover() takes neither, and
+        ``max_vote_count`` is a vote ceiling and ``min_vote_average`` a rating
+        minimum, out of 10. A ceiling below the floor that is sent, the
+        caller's or the one the sort or ``released_since`` sets, raises.
+        ``keyword_ids`` are TMDB keyword IDs sent as they
+        are, any of them matching as with ``keywords``; they and ``keywords``
+        write the same parameter, so passing both raises. These four are for
+        rows.py's table, whose numbers are written in code. A search filled in
+        by a model or a browser cannot reach them: discover() takes none, and
         results_page(), which calls this method directly, passes catalog_tool's
         DiscoverQuery, which holds discover()'s arguments and no others.
         """
@@ -790,6 +796,10 @@ class TMDBClient:
         if min_vote_count is not None and min_vote_count < 0:
             raise ValueError(
                 f"min_vote_count must not be negative, got {min_vote_count}"
+            )
+        if min_vote_average is not None and not 0 <= min_vote_average <= 10:
+            raise ValueError(
+                f"min_vote_average must be from 0 to 10, got {min_vote_average}"
             )
 
         date_field = (
@@ -812,6 +822,18 @@ class TMDBClient:
             params["vote_count.gte"] = MIN_VOTE_COUNT_TOP_RATED[media_type]
         elif sort_by == "newest" or released_since is not None:
             params["vote_count.gte"] = MIN_VOTE_COUNT_NEWEST
+        if max_vote_count is not None:
+            # Checked here, not with the others: the floor may be the one the
+            # sort or released_since sets.
+            floor = params.get("vote_count.gte", 0)
+            if max_vote_count < floor:
+                raise ValueError(
+                    f"max_vote_count must be at least the vote floor ({floor}), "
+                    f"got {max_vote_count}"
+                )
+            params["vote_count.lte"] = max_vote_count
+        if min_vote_average is not None:
+            params["vote_average.gte"] = min_vote_average
 
         if watch_providers is not None:
             if not watch_providers:

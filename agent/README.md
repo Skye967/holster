@@ -112,8 +112,9 @@ or newest first when they ask for the newest (`newest`, which `discover` transla
 the release date for a movie and the premiere date for a show);
 TMDB's own `popularity` is deliberately not offered, being a rolling trend metric that
 ranked a 4.0-rated title above The Dark Knight. `discover`'s `vote_count` floor follows
-the sort, and only a browse row (`rows.py`) sets its own. The default sort carries none: it already orders by
-vote count, so a low-vote title reaches the tail rather than the top. The rating sort
+the sort, and only a browse row (`rows.py`) sets its own floor, a vote ceiling or a
+rating minimum. The default sort carries none: it already orders by vote count, so a
+low-vote title reaches the tail rather than the top. The rating sort
 carries `MIN_VOTE_COUNT_TOP_RATED` (50 votes for a movie, 100 for a show), without which
 a handful of perfect scores would lead it, and `newest` carries `MIN_VOTE_COUNT_NEWEST` (10), which keeps last
 week's releases and drops titles with almost no votes. Multiple cast or
