@@ -410,7 +410,7 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
       {/* sr-only: the empty-state and populated layouts below are visually
           self-explanatory (a bare input, then a message thread), but the
           page otherwise has no heading or landmark identifying it. */}
-      <h1 className="sr-only">Chat</h1>
+      <h1 className="sr-only">Ask Holster AI</h1>
       {!empty && (
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-2xl space-y-6 p-4">

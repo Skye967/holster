@@ -7,9 +7,9 @@ import {
   Info,
   LogIn,
   MessageSquare,
-  Plug,
   Plus,
   Trash2,
+  Tv,
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -29,6 +29,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
+import { useCloseSidebar } from "@/hooks/use-close-sidebar"
 import { useRowStatus } from "@/hooks/use-row-status"
 import { gatewayErrorText } from "@/lib/gateway"
 import {
@@ -41,9 +42,9 @@ import { signInHref } from "@/lib/guest"
 
 const nav = [
   { title: "Home", href: "/browse", icon: House },
-  { title: "Chat", href: "/chat", icon: MessageSquare },
+  { title: "Ask Holster AI", href: "/chat", icon: MessageSquare },
   { title: "Watchlist", href: "/watchlist", icon: Bookmark },
-  { title: "Connections", href: "/connections", icon: Plug },
+  { title: "Services", href: "/services", icon: Tv },
 ]
 
 // The sidebar's conversation list — newest first, a "New
@@ -56,6 +57,7 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
   const { getToken, isLoaded } = useAuth()
   const pathname = usePathname()
   const router = useRouter()
+  const closeSidebar = useCloseSidebar()
   const [conversations, setConversations] = useState<
     ConversationSummary[] | null
   >(null)
@@ -119,10 +121,13 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
 
   return (
     <SidebarGroup>
-      <SidebarGroupLabel>Conversations</SidebarGroupLabel>
+      <SidebarGroupLabel>Chats</SidebarGroupLabel>
       <SidebarGroupAction
         aria-label="New chat"
-        onClick={() => router.push(`/chat/${crypto.randomUUID()}`)}
+        onClick={() => {
+          closeSidebar()
+          router.push(`/chat/${crypto.randomUUID()}`)
+        }}
       >
         <Plus />
       </SidebarGroupAction>
@@ -130,6 +135,7 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
         <p className="px-2 text-xs text-muted-foreground">
           <Link
             href={signInHref(pathname)}
+            onNavigate={closeSidebar}
             className="text-primary underline underline-offset-4"
           >
             Sign in
@@ -143,7 +149,7 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
               <SidebarMenuButton
                 isActive={pathname === `/chat/${c.id}`}
                 render={
-                  <Link href={`/chat/${c.id}`}>
+                  <Link href={`/chat/${c.id}`} onNavigate={closeSidebar}>
                     <span className="truncate">{c.title}</span>
                   </Link>
                 }
@@ -173,6 +179,7 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
 // shipping requirement (CLAUDE.md), not something behind the user menu.
 function GuestMenu() {
   const pathname = usePathname()
+  const closeSidebar = useCloseSidebar()
 
   return (
     <SidebarMenu>
@@ -180,7 +187,7 @@ function GuestMenu() {
         <SidebarMenuButton
           size="lg"
           render={
-            <Link href={signInHref(pathname)}>
+            <Link href={signInHref(pathname)} onNavigate={closeSidebar}>
               <LogIn />
               <span>Sign in</span>
             </Link>
@@ -190,7 +197,7 @@ function GuestMenu() {
       <SidebarMenuItem>
         <SidebarMenuButton
           render={
-            <Link href="/credits">
+            <Link href="/credits" onNavigate={closeSidebar}>
               <Info />
               <span>Credits</span>
             </Link>
@@ -205,11 +212,16 @@ function GuestMenu() {
 // the shell renders in the right mode on the first paint with no flicker.
 export function AppSidebar({ guest }: { guest: boolean }) {
   const pathname = usePathname()
+  const closeSidebar = useCloseSidebar()
 
   return (
     <Sidebar>
       <SidebarHeader className="px-3 py-3">
-        <Link href="/browse" className="text-base font-semibold tracking-tight">
+        <Link
+          href="/browse"
+          onNavigate={closeSidebar}
+          className="text-base font-semibold tracking-tight"
+        >
           Holster
         </Link>
       </SidebarHeader>
@@ -240,6 +252,7 @@ export function AppSidebar({ guest }: { guest: boolean }) {
                             ? pathname
                             : item.href
                         }
+                        onNavigate={closeSidebar}
                       >
                         <item.icon />
                         <span>{item.title}</span>

@@ -19,10 +19,12 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useCloseSidebar } from "@/hooks/use-close-sidebar"
 
 export function UserMenu() {
   const { isLoaded, user } = useUser()
   const { signOut } = useClerk()
+  const closeSidebar = useCloseSidebar()
 
   if (!isLoaded || !user) {
     return (
@@ -62,7 +64,9 @@ export function UserMenu() {
                 ) : null}
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
-              <DropdownMenuItem render={<Link href="/credits" />}>
+              <DropdownMenuItem
+                render={<Link href="/credits" onNavigate={closeSidebar} />}
+              >
                 <Info />
                 Credits
               </DropdownMenuItem>

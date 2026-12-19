@@ -111,10 +111,10 @@ function BrowseRows({
       <p className="text-sm text-muted-foreground">
         There aren&apos;t enough titles on your services to fill a row —{" "}
         <Link
-          href="/connections"
+          href="/services"
           className="text-primary underline underline-offset-4"
         >
-          add more in Connections
+          add more in Services
         </Link>
         .
       </p>

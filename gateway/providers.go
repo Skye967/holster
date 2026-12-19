@@ -24,7 +24,7 @@ import (
 // 15s, not the ~20s the agent can spend sleeping (holster_catalog/tmdb.py retries twice,
 // each wait capped at MAX_RETRY_WAIT; the movie and tv calls run concurrently,
 // so it's 20s not 40s): it covers one such wait without making every
-// /connections load block that long. The rarer double wait times out here and
+// /services load block that long. The rarer double wait times out here and
 // falls through to serving stale or empty, which is the intended degrade.
 var providersRefreshTimeout = 15 * time.Second
 

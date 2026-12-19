@@ -13,14 +13,14 @@ import { needsOnboarding } from "@/lib/subscriptions"
 // provider's guest mode is decided by the server, from the session.
 //
 // Accounts only. A guest with nothing picked goes straight into chat: the
-// agent already answers that turn from a template pointing at Connections
+// agent already answers that turn from a template pointing at Services
 // (agent/chat.py's NO_PROVIDERS_MESSAGE), so the nudge arrives in context
 // instead of as a wall. A wall would also meet an account whose session ended
 // mid-chat, claiming it has no services when it has several.
 export default async function ChatLayout({ children }: LayoutProps<"/chat">) {
   const session = await getSession()
   if (session.guestProviders === null && (await needsOnboarding(session))) {
-    return <MissingServicesNotice title="Chat" />
+    return <MissingServicesNotice title="Ask Holster AI" />
   }
 
   return (

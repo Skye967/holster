@@ -370,7 +370,7 @@ class Provider(TypedDict):
 
 
 class RegionProvider(TypedDict):
-    """One entry in the region-wide provider list behind the /connections
+    """One entry in the region-wide provider list behind the /services
     picker — distinct from Provider because display_priority only makes sense
     for "every provider in a region," not for a single title's flatrate/rent/buy
     split."""
@@ -1181,7 +1181,7 @@ class TMDBClient:
         """Every provider available in one country, across movies and TV,
         merged by provider_id — a user thinks "I have Netflix," not "Netflix
         for movies," and the major platforms share one ID across media types.
-        Powers the /connections picker; this call has no cache
+        Powers the /services picker; this call has no cache
         of its own, the caller (streaming_providers, gateway-side) owns that.
 
         TMDB's list mixes subscriptions with rental stores (Apple TV Store,
