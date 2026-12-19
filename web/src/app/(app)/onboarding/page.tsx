@@ -1,16 +1,15 @@
-import Link from "next/link"
-
 import { StreamingPicker } from "@/components/streaming-picker"
-import { Button } from "@/components/ui/button"
 import { getSession } from "@/lib/session"
 
 export default async function OnboardingPage() {
-  // No needsOnboarding() check here on purpose: page.tsx already resolved this
-  // to redirect here, so re-checking would both redo that gateway call (a
-  // redundant round trip) and, on any transient error, evict a genuinely-new
-  // user via needsOnboarding's fail-open false — worse than letting someone who
-  // already subscribed and lands here directly (bookmark, back button) just see
-  // the picker again.
+  // No needsOnboarding() check here on purpose. A guest arrives from the
+  // landing page's "Continue as guest". An account arrives from page.tsx, which
+  // already resolved this to redirect here, or from signed-in/route.ts when
+  // some of a guest's picks failed to carry over. Re-checking would both redo
+  // that gateway call (a redundant round trip) and, on any transient error,
+  // evict a genuinely-new user via needsOnboarding's fail-open false — worse
+  // than letting someone who already subscribed and lands here directly
+  // (bookmark, back button) just see the picker again.
   const { guestProviders } = await getSession()
 
   return (
@@ -23,15 +22,8 @@ export default async function OnboardingPage() {
         actually watch.
       </p>
       <div className="mt-6">
-        <StreamingPicker guestProviders={guestProviders} />
+        <StreamingPicker guestProviders={guestProviders} onboarding />
       </div>
-      <Button
-        render={<Link href="/browse" />}
-        variant="link"
-        className="mt-4 px-0"
-      >
-        Skip for now
-      </Button>
     </div>
   )
 }

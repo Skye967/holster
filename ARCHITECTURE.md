@@ -113,8 +113,8 @@ a write would hit a permission error.
 
 **Sign-in is optional, and what it costs is stated honestly.** A guest reaches the
 product without an account; everything user-scoped is a sign-in prompt rather than a
-wall. Signing out lands on the browse page, signed out, not on onboarding. No services are
-ticked for a guest at that point, so the page offers to pick some or sign in.
+wall. Signing out lands on the landing page, signed out, not on onboarding. No services
+are ticked for a guest at that point, so the page offers to continue as a guest or sign up.
 
 A guest's chat history dies with the socket and a reload starts over. Signing in carries
 the provider picks and **not** the guest thread, which is why the prompt says "save
@@ -275,7 +275,11 @@ a 429 on the row list and a row's cards once a second, up to `MAX_RETRIES` times
 (`web/src/components/browse/`) that requests each row when it comes near the screen.
 Built on the web server, every guest's rows would reach the gateway from the web server's
 one address, and `guestIP` would put all guests in one rows bucket. Guests behind one
-network still share a bucket.
+network still share a bucket. The landing page is the one server-side caller
+(`web/src/lib/landing.ts`): the web server reaches the gateway on the internal network
+(`GATEWAY_SERVICE_URL`), so its calls have a bucket of their own (under `bun run dev` on
+the host they share localhost's with the browser), and it makes one fetch at a time,
+saved for a day for every visitor, with a pause after a failure.
 
 ## Where taste comes from
 

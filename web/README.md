@@ -4,18 +4,18 @@ Next.js frontend. TypeScript, Tailwind, shadcn/ui, Clerk for auth.
 
 ## Routes
 
-| Route                       | Purpose                                                           |
-| --------------------------- | ----------------------------------------------------------------- |
-| `/`                         | Redirects to `/onboarding` or `/browse`                           |
-| `/sign-in`, `/sign-up`      | Clerk-hosted authentication                                       |
-| `/chat`, `/chat/[id]`       | The single conversation; bare `/chat` reopens an account's latest |
-| `/browse`                   | Home: rows of titles on your services                             |
-| `/services`                 | Tick the streaming services you subscribe to                      |
-| `/connections`              | Redirects to `/services`                                          |
-| `/onboarding`               | The same picker, where `/` lands while nothing is ticked          |
-| `/watchlist`                | Titles you saved; a sign-in prompt for a guest                    |
-| `/credits`                  | TMDB and JustWatch attribution                                    |
-| `/signed-in`, `/signed-out` | Clerk's landings; carry a guest's picks in, clear the cookie      |
+| Route                       | Purpose                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `/`                         | The landing page when signed out with nothing ticked; otherwise redirects to `/onboarding` or `/browse` |
+| `/sign-in`, `/sign-up`      | Clerk-hosted authentication                                                                             |
+| `/chat`, `/chat/[id]`       | The single conversation; bare `/chat` reopens an account's latest                                       |
+| `/browse`                   | Home: rows of titles on your services                                                                   |
+| `/services`                 | Tick the streaming services you subscribe to                                                            |
+| `/connections`              | Redirects to `/services`                                                                                |
+| `/onboarding`               | The same picker: "Continue as guest", or an account with nothing ticked or a failed carry-over          |
+| `/watchlist`                | Titles you saved; a sign-in prompt for a guest                                                          |
+| `/credits`                  | TMDB and JustWatch attribution                                                                          |
+| `/signed-in`, `/signed-out` | Clerk's landings; carry a guest's picks in, clear the cookie                                            |
 
 ## Notes
 

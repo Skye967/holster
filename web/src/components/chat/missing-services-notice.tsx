@@ -9,8 +9,8 @@ const LINK_CLASS = "text-primary underline underline-offset-4"
 // page it is guests too. title is the page's own heading.
 //
 // guestReturnTo is set for a guest: the page that signing in comes back to. A
-// guest may have just signed out of an account with services, so that text
-// doesn't claim none were ever picked.
+// guest may have services on an account it is signed out of, or have cleared
+// its own picks, so that text doesn't claim none were ever picked.
 export function MissingServicesNotice({
   title,
   guestReturnTo,
