@@ -13,7 +13,15 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 })
 
+// metadataBase makes the link preview's image URL absolute. Railway sets
+// RAILWAY_PUBLIC_DOMAIN at runtime; unset, as it is locally, Next uses
+// localhost. Only pages rendered per request, like /, see the runtime value:
+// pages prerendered at build, the 404 page among them, keep localhost in their
+// tags.
 export const metadata: Metadata = {
+  metadataBase: process.env.RAILWAY_PUBLIC_DOMAIN
+    ? new URL(`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`)
+    : undefined,
   title: "Holster",
   description:
     "Search and recommendation across the streaming services you actually subscribe to.",

@@ -3,9 +3,11 @@
 import { useAuth } from "@clerk/nextjs"
 import { Search } from "lucide-react"
 import Image from "next/image"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
@@ -14,6 +16,7 @@ import { gatewayErrorText, gatewayFetch } from "@/lib/gateway"
 import { MAX_GUEST_PROVIDERS } from "@/lib/guest"
 import { setGuestProvider } from "@/lib/guest-actions"
 import { setSubscription } from "@/lib/subscriptions"
+import { cn } from "@/lib/utils"
 
 const GUEST_CAP_TEXT = `Guests can pick up to ${MAX_GUEST_PROVIDERS} services — sign in to add more`
 
@@ -72,10 +75,15 @@ function defaultProviders(
 // guestProviders is null for an account (picks live in
 // streaming_subscriptions) and the cookie's ids for a guest (lib/guest.ts),
 // as the server read them — the same shape ChatSessionProvider takes.
+//
+// onboarding adds the way on to /browse under the list: "Skip for now" until
+// a service is ticked, then "Continue". It lives here because the ticks do.
 export function StreamingPicker({
   guestProviders,
+  onboarding = false,
 }: {
   guestProviders: number[] | null
+  onboarding?: boolean
 }) {
   const { getToken, isLoaded } = useAuth()
   const router = useRouter()
@@ -108,10 +116,13 @@ export function StreamingPicker({
   // chat-socket.ts derives its own `ready` the same way, for the same reason.
   const ready = guest || isLoaded
 
-  // Only used for the cap message below, so the rendered rows are close enough
-  // — the cookie, not this, is what the cap is actually enforced against.
-  const subscribedCount =
-    providers?.reduce((n, p) => (p.subscribed ? n + 1 : n), 0) ?? 0
+  // Used for the cap message and the onboarding button below, so the rendered
+  // rows are close enough — the cookie, not this, is what the cap is actually
+  // enforced against. Before the catalog loads, a guest's count is the
+  // cookie's, as the server read it; an account's is unknown until then.
+  const subscribedCount = providers
+    ? providers.reduce((n, p) => (p.subscribed ? n + 1 : n), 0)
+    : (guestProviders?.length ?? 0)
 
   useEffect(() => {
     if (!ready) return
@@ -216,21 +227,50 @@ export function StreamingPicker({
     ],
   )
 
+  // Computed from the rendered rows, so a write that fails and flips back
+  // takes the button back with it. Shown while loading and after a load error
+  // too: skipping must never depend on the catalog. Disabled while a write is
+  // in flight, so /browse isn't rendered before the pick is saved; Base UI
+  // then stops the Link's click, and aria-disabled is what an <a> can be
+  // styled by.
+  const picked = subscribedCount > 0
+  const saving = Object.values(rowStatus).some((s) => s.pending)
+  const next = onboarding ? (
+    <Button
+      render={<Link href="/browse" />}
+      nativeButton={false}
+      disabled={saving}
+      variant={picked ? "default" : "link"}
+      className={cn(
+        "mt-4 h-11 aria-disabled:opacity-50 sm:h-8",
+        !picked && "px-0",
+      )}
+    >
+      {picked ? "Continue" : "Skip for now"}
+    </Button>
+  ) : null
+
   if (loadError) {
     return (
-      <p className="text-sm text-muted-foreground">
-        Can&apos;t reach your streaming services right now — try reloading.
-      </p>
+      <>
+        <p className="text-sm text-muted-foreground">
+          Can&apos;t reach your streaming services right now — try reloading.
+        </p>
+        {next}
+      </>
     )
   }
 
   if (!providers) {
     return (
-      <div className="space-y-2">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full" />
-        ))}
-      </div>
+      <>
+        <div className="space-y-2">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
+        </div>
+        {next}
+      </>
     )
   }
 
@@ -243,66 +283,70 @@ export function StreamingPicker({
     : defaultProviders(providers, sorted)
 
   return (
-    <div className="space-y-4">
-      <div className="relative">
-        <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search for a streaming service…"
-          className="h-9 pl-8"
-        />
-      </div>
+    <>
+      <div className="space-y-4">
+        <div className="relative">
+          <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search for a streaming service…"
+            className="h-9 pl-8"
+          />
+        </div>
 
-      {visible.length === 0 ? (
-        term ? (
-          <p className="text-sm text-muted-foreground">No matches.</p>
-        ) : providers.length === 0 ? (
-          // Nothing was searched and the catalog itself is empty — the
-          // region has no cached catalog and the agent couldn't fetch one.
-          // Gated on providers.length, not visible.length, so it can't fire
-          // just because none of the 8 defaults matched a loaded catalog
-          // ("nothing matched" and "something broke" must never look alike —
-          // ARCHITECTURE.md's Failure rules).
-          <p className="text-sm text-muted-foreground">
-            Can&apos;t reach your streaming services right now — try reloading.
-          </p>
-        ) : null
-      ) : (
-        <ul className="divide-y divide-border">
-          {visible.map((p) => (
-            <li key={p.provider_id} className="flex items-center gap-3 py-3">
-              {p.logo_url ? (
-                <Image
-                  src={p.logo_url}
-                  alt=""
-                  width={32}
-                  height={32}
-                  className="size-8 shrink-0 rounded-md object-cover"
-                />
-              ) : (
-                <div className="size-8 shrink-0 rounded-md bg-muted" />
-              )}
-              <div className="min-w-0 flex-1">
-                <span className="block truncate text-sm">
-                  {p.provider_name}
-                </span>
-                {rowStatus[p.provider_id]?.error ? (
-                  <span className="block text-xs text-destructive">
-                    {rowStatus[p.provider_id]?.error}
+        {visible.length === 0 ? (
+          term ? (
+            <p className="text-sm text-muted-foreground">No matches.</p>
+          ) : providers.length === 0 ? (
+            // Nothing was searched and the catalog itself is empty — the
+            // region has no cached catalog and the agent couldn't fetch one.
+            // Gated on providers.length, not visible.length, so it can't fire
+            // just because none of the 8 defaults matched a loaded catalog
+            // ("nothing matched" and "something broke" must never look alike —
+            // ARCHITECTURE.md's Failure rules).
+            <p className="text-sm text-muted-foreground">
+              Can&apos;t reach your streaming services right now — try
+              reloading.
+            </p>
+          ) : null
+        ) : (
+          <ul className="divide-y divide-border">
+            {visible.map((p) => (
+              <li key={p.provider_id} className="flex items-center gap-3 py-3">
+                {p.logo_url ? (
+                  <Image
+                    src={p.logo_url}
+                    alt=""
+                    width={32}
+                    height={32}
+                    className="size-8 shrink-0 rounded-md object-cover"
+                  />
+                ) : (
+                  <div className="size-8 shrink-0 rounded-md bg-muted" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate text-sm">
+                    {p.provider_name}
                   </span>
-                ) : null}
-              </div>
-              <Switch
-                checked={p.subscribed}
-                disabled={rowStatus[p.provider_id]?.pending ?? false}
-                onCheckedChange={(checked) => toggle(p.provider_id, checked)}
-                aria-label={`Subscribed to ${p.provider_name}`}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+                  {rowStatus[p.provider_id]?.error ? (
+                    <span className="block text-xs text-destructive">
+                      {rowStatus[p.provider_id]?.error}
+                    </span>
+                  ) : null}
+                </div>
+                <Switch
+                  checked={p.subscribed}
+                  disabled={rowStatus[p.provider_id]?.pending ?? false}
+                  onCheckedChange={(checked) => toggle(p.provider_id, checked)}
+                  aria-label={`Subscribed to ${p.provider_name}`}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {next}
+    </>
   )
 }
