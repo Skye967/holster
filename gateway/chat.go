@@ -884,7 +884,7 @@ func (h *Handler) runChatConnection(ctx context.Context, conn *websocket.Conn, u
 					// Only a turn that can reach the model counts: with no
 					// services picked the agent answers from a template
 					// (agent/chat.py's NO_PROVIDERS_MESSAGE), and that nudge
-					// toward Connections must never turn into a sign-in wall.
+					// toward Services must never turn into a sign-in wall.
 					// Counts attempts, not answers: a turn that fails before
 					// or at the model still spent a slot; a reload resets it.
 					if len(msg.Providers) > 0 {

@@ -11,6 +11,12 @@ const nextConfig: NextConfig = {
     // this entry.
     remotePatterns: [{ protocol: "https", hostname: "image.tmdb.org" }],
   },
+  // Keeps old links and bookmarks to the services picker working.
+  async redirects() {
+    return [
+      { source: "/connections", destination: "/services", permanent: true },
+    ]
+  },
 }
 
 export default nextConfig

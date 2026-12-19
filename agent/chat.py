@@ -128,7 +128,7 @@ MAX_SHOWN = 2000
 # gateway/chat.go meters neither by its guest turn cap nor by its guest rate
 # limiter — both gated on the frame carrying providers — cost a model call.
 NO_PROVIDERS_MESSAGE = (
-    "You haven't picked any streaming services yet. Head to Connections to "
+    "You haven't picked any streaming services yet. Head to Services to "
     "set them up and I'll be able to find something for you."
 )
 

@@ -24,7 +24,7 @@ export function MissingServicesNotice({
       <p className="mt-1 text-sm text-muted-foreground">
         {guestReturnTo ? (
           <>
-            <Link href="/connections" className={LINK_CLASS}>
+            <Link href="/services" className={LINK_CLASS}>
               Pick your services
             </Link>
             , or{" "}
@@ -36,8 +36,8 @@ export function MissingServicesNotice({
         ) : (
           <>
             You haven&apos;t picked any streaming services yet —{" "}
-            <Link href="/connections" className={LINK_CLASS}>
-              add some in Connections
+            <Link href="/services" className={LINK_CLASS}>
+              add some in Services
             </Link>{" "}
             to get useful recommendations here.
           </>

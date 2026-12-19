@@ -221,7 +221,7 @@ def test_capability_question_degrades_gracefully_with_uncached_provider_names() 
     )
 
     assert [type(e) for e in events] == [Message]
-    assert "Connections" not in events[0].text
+    assert "Services" not in events[0].text
     assert "haven't picked" not in events[0].text
 
 

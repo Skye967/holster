@@ -10,7 +10,8 @@ Next.js frontend. TypeScript, Tailwind, shadcn/ui, Clerk for auth.
 | `/sign-in`, `/sign-up`      | Clerk-hosted authentication                                       |
 | `/chat`, `/chat/[id]`       | The single conversation; bare `/chat` reopens an account's latest |
 | `/browse`                   | Home: rows of titles on your services                             |
-| `/connections`              | Tick the streaming services you subscribe to                      |
+| `/services`                 | Tick the streaming services you subscribe to                      |
+| `/connections`              | Redirects to `/services`                                          |
 | `/onboarding`               | The same picker, where `/` lands while nothing is ticked          |
 | `/watchlist`                | Titles you saved; a sign-in prompt for a guest                    |
 | `/credits`                  | TMDB and JustWatch attribution                                    |

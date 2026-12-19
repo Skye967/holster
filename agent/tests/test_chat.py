@@ -86,7 +86,7 @@ def test_no_providers_short_circuits_with_a_message() -> None:
     events = asyncio.run(_collect(req, fake_tmdb.client(), model, composer()))
 
     assert [e["type"] for e in events] == ["message", "done"]
-    assert "Connections" in events[0]["text"]
+    assert "Services" in events[0]["text"]
     # No model call at all, which is the property gateway/chat.go's
     # guest throttle rests on: it meters a frame by the turn cap and the
     # guest rate limiter only when that frame carries providers.
