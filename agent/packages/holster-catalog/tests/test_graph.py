@@ -21,9 +21,11 @@ from holster_catalog.catalog_tool import (
     RESULT_FLOOR,
     Candidates,
     CatalogToolError,
+    ComposedReply,
     RankResult,
     SearchCause,
     _nothing_found_message,
+    google_composer,
 )
 from holster_catalog.graph import (
     MODEL_NODES,
@@ -105,10 +107,12 @@ def test_every_run_of_the_graph_carries_the_recursion_limit() -> None:
 
 def test_each_binding_carries_only_what_its_call_needs() -> None:
     """The interpret call must answer with a tool call, so it has no response
-    format, and the rank call must answer with a ranking, so it has no tools."""
+    format, and the rank and compose calls must answer with their schema, so
+    they have no tools."""
     model = scripted()
+    compose_model = scripted()
 
-    build_turn(model, ok_compose)
+    build_turn(model, google_composer(compose_model))
 
     assert model.bound == [
         {
@@ -116,6 +120,9 @@ def test_each_binding_carries_only_what_its_call_needs() -> None:
             "tool_choice": "any",
         },
         {"tools": [], "schema": RankResult, "method": "json_schema"},
+    ]
+    assert compose_model.bound == [
+        {"tools": [], "schema": ComposedReply, "method": "json_schema"}
     ]
 
 

@@ -91,8 +91,9 @@ declared tool runs, its arguments and the reply text, never where a request goes
 - Tools on the first call only: those edges, plus `rank_node` and `google_composer`,
   which offer none.
 - Tests: the library's `tests/test_graph.py` walks `get_graph()` for the edges and reads
-  the tools the interpret and rank calls were bound with. No test reads
-  `google_composer`'s.
+  the tools the interpret, rank and compose calls were bound with.
+  `agent/tests/test_main.py` checks that the compose model `main.py`'s `lifespan` builds
+  is bound once, with no tools.
 
 `agent/README.md` *Catalog tool* walks each call.
 
