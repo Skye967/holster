@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import os
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any, get_args
 
@@ -31,6 +32,7 @@ from pydantic import (
     Field,
     TypeAdapter,
     ValidationError,
+    field_validator,
     model_validator,
 )
 
@@ -82,8 +84,19 @@ class Case(BaseModel):
     message: str
     history: list[_CaseTurn] = Field(default_factory=list)
     tool: str
-    # A subset of the tool's fields: only the ones the case is about.
+    # A subset of the tool's fields: only the ones the case is about. A value of
+    # "LAST_YEAR" is the year before date.today(), the date interpret_node gives
+    # the model to read "last year" against; a year written as a number would
+    # go stale every Jan 1.
     args: dict[str, Any]
+
+    @field_validator("args", mode="before")
+    @classmethod
+    def _resolve_last_year(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        last_year = date.today().year - 1
+        return {k: last_year if v == "LAST_YEAR" else v for k, v in value.items()}
 
     @model_validator(mode="after")
     def _args_fit_the_tool(self) -> Case:

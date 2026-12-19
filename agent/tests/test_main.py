@@ -7,11 +7,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import main
 from chat import _wire
 from holster_catalog import Intent, RowCache, build_turn
 from holster_catalog.testing import (
     MOVIE_A,
     FakeTMDB,
+    ScriptedChatModel,
     make_intent,
     ok_compose,
     rank_reply,
@@ -403,3 +405,23 @@ def test_lifespan_logs_model(
     with caplog.at_level(logging.INFO, logger="holster.main"):
         asyncio.run(_run_lifespan(FastAPI(lifespan=lifespan)))
     assert "agent model gemini-other" in caplog.messages
+
+
+def test_lifespan_gives_the_turn_a_composer_with_no_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second model lifespan builds is the compose call's, and
+    google_composer binds it once, with no tools."""
+    monkeypatch.setenv("GOOGLE_API_KEY", "a")
+    monkeypatch.setenv("TMDB_API_KEY", "t")
+    built: list[ScriptedChatModel] = []
+
+    def fake_init_chat_model(*args: object, **kwargs: object) -> ScriptedChatModel:
+        built.append(scripted())
+        return built[-1]
+
+    monkeypatch.setattr(main, "init_chat_model", fake_init_chat_model)
+    asyncio.run(_run_lifespan(FastAPI(lifespan=lifespan)))
+
+    _agent_model, compose_model = built
+    assert [b["tools"] for b in compose_model.bound] == [[]]

@@ -344,7 +344,37 @@
     "id": "best-of-a-past-year",
     "message": "best shows from last year",
     "tool": "search_catalog",
-    "args": {"media_type": "tv", "sort_by": "vote_average.desc", "recent": false}
+    "args": {
+      "media_type": "tv",
+      "sort_by": "vote_average.desc",
+      "recent": false,
+      "release_year_gte": "LAST_YEAR",
+      "release_year_lte": "LAST_YEAR"
+    }
+  },
+  {
+    "id": "the-past-year-is-last-year",
+    "message": "the best movies of the past year",
+    "tool": "search_catalog",
+    "args": {
+      "media_type": "movie",
+      "sort_by": "vote_average.desc",
+      "recent": false,
+      "release_year_gte": "LAST_YEAR",
+      "release_year_lte": "LAST_YEAR"
+    }
+  },
+  {
+    "id": "this-past-year-is-last-year",
+    "message": "the best shows of this past year",
+    "tool": "search_catalog",
+    "args": {
+      "media_type": "tv",
+      "sort_by": "vote_average.desc",
+      "recent": false,
+      "release_year_gte": "LAST_YEAR",
+      "release_year_lte": "LAST_YEAR"
+    }
   },
   {
     "id": "named-year-is-a-range",

@@ -247,8 +247,9 @@ class SearchArgs(BaseModel):
         description=(
             "'vote_average.desc' only when the user asks for the best, the "
             "highest rated, or the critically acclaimed, the best of a past "
-            "year included, last year too — but not of new, recent or this "
-            "year's titles, which have not had time to collect the votes a "
+            "year included — 'last year', 'the past year' and 'this past "
+            "year' too — but not of new, recent or this year's titles, which "
+            "have not had time to collect the votes a "
             "rating needs: 'the best new …' is 'vote_count.desc' with recent. "
             "'newest' only when the user asks for the newest, the latest, or "
             "what just came out. 'new' and 'recent' alone set recent on the "
@@ -2207,7 +2208,8 @@ _INTERPRET_SYSTEM_PROMPT = PromptTemplate.from_template(
         "search picks the window. 'This year' "
         "and 'last year' set a year range, read against today's date, given "
         "after these instructions: 'this year' is the current year alone, "
-        "'last year' the previous year alone. Asked for the best of new, recent "
+        "'last year', 'the past year' and 'this past year' the previous year "
+        "alone. Asked for the best of new, recent "
         "or this year's titles, sort by 'vote_count.desc', never "
         "'vote_average.desc': a title that new has not had time to collect the "
         "votes a rating needs. "
@@ -2473,7 +2475,9 @@ _COMPOSE_PROMPT = ChatPromptTemplate.from_messages(
 
 def google_composer(model: BaseChatModel) -> Composer:
     """Bind ComposedReply's schema to ``model``."""
-    chain = _COMPOSE_PROMPT | model.with_structured_output(ComposedReply)
+    chain = _COMPOSE_PROMPT | model.with_structured_output(
+        ComposedReply, method="json_schema"
+    )
 
     async def call(message: str, cause: OutcomeCause, detail: str) -> ComposedReply:
         # ensure_ascii=False where _format_candidates needs True: the prompt

@@ -5,6 +5,18 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.13.1 - 2026-12-18
+
+### Fixed
+
+- "The past year" and "this past year" read as last year, the previous calendar
+  year alone, like "last year" does.
+
+### Changed
+
+- `google_composer` asks for `method="json_schema"` explicitly, as `rank_node` does;
+  this was already the Google provider's default.
+
 ## 0.13.0 - 2026-12-18
 
 ### Added
