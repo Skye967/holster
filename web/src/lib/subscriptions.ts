@@ -24,7 +24,7 @@ export async function needsOnboarding(
 }
 
 // The one writer of an account's streaming_subscriptions row, shared by the
-// picker's toggle and the sign-in migration (app/signed-in/route.ts) so both
+// picker's save and the sign-in migration (app/signed-in/route.ts) so both
 // carry the module's standard timeout instead of one of them hanging.
 export async function setSubscription(
   getToken: GetToken,

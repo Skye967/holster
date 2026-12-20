@@ -58,7 +58,7 @@ export function WatchlistView() {
   const { getToken, isLoaded } = useAuth()
   const [items, setItems] = useState<AgentPick[] | null>(null)
   const [loadError, setLoadError] = useState(false)
-  const { status: rowStatus, setPending, setFailure } = useRowStatus<string>()
+  const { status: rowStatus, setPending, setFailure } = useRowStatus()
 
   useEffect(() => {
     if (!isLoaded) return

@@ -357,8 +357,9 @@ the rule it depends on and then cites this section, never the citation alone.
 - **Never show a status code.** Each message says whether waiting will help: *"Can't
   reach the film database right now — give it a minute and try again"*, *"I'm having
   trouble thinking"*, *"Couldn't save that — try again"*.
-- **Optimistic UI needs a rollback path.** Toggles and bookmarks show success before
-  the server confirms. If a save fails and nothing reverts, the interface is lying.
+- **Optimistic UI needs a rollback path.** Bookmarks and ratings in the chat
+  and on the browse page show success before the server confirms. If a save fails and
+  nothing reverts, the interface is lying.
 - **A dropped stream keeps what arrived**, marks it incomplete, and offers a retry. It
   never stops mid-sentence looking finished.
 - **A turn always ends in a terminal frame.** Whatever happens to a chat turn —

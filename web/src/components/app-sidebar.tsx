@@ -61,11 +61,7 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
   const [conversations, setConversations] = useState<
     ConversationSummary[] | null
   >(null)
-  const {
-    status: deleteStatus,
-    setPending,
-    setFailure,
-  } = useRowStatus<string>()
+  const { status: deleteStatus, setPending, setFailure } = useRowStatus()
 
   // Guards against an out-of-order response overwriting fresher state: an
   // earlier-fired GET that resolves after a later one (two refresh() calls

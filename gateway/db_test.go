@@ -578,8 +578,8 @@ func TestLoadProvidersRefreshSurvivesTheLeaderGoingAway(t *testing.T) {
 }
 
 // saveSubscription (providers.go): subscribing inserts, unsubscribing
-// deletes, and repeating either is a no-op rather than an error — matches
-// the picker's "flip a switch" semantics, not a form submit.
+// deletes, and repeating either is a no-op rather than an error, so
+// the picker can safely retry a write whose answer it never got.
 func TestSaveSubscription(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

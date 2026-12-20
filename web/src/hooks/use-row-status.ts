@@ -6,23 +6,19 @@ export interface RowStatus {
 }
 
 // The per-row {pending, error?} status map shared by app-sidebar.tsx's delete,
-// watchlist-view.tsx's remove/judge, streaming-picker.tsx's subscribe toggle
-// and use-verdicts.ts's verdict write. K is string or number so
-// streaming-picker's numeric provider_id keys fit alongside the others'.
-export function useRowStatus<K extends string | number>() {
-  const [status, setStatus] = useState<Record<K, RowStatus>>(
-    {} as Record<K, RowStatus>,
-  )
+// watchlist-view.tsx's remove/judge and use-verdicts.ts's verdict write.
+export function useRowStatus() {
+  const [status, setStatus] = useState<Record<string, RowStatus>>({})
 
-  const setPending = useCallback((key: K) => {
+  const setPending = useCallback((key: string) => {
     setStatus((prev) => ({ ...prev, [key]: { pending: true } }))
   }, [])
 
-  const setSuccess = useCallback((key: K) => {
+  const setSuccess = useCallback((key: string) => {
     setStatus((prev) => ({ ...prev, [key]: { pending: false } }))
   }, [])
 
-  const setFailure = useCallback((key: K, error: string) => {
+  const setFailure = useCallback((key: string, error: string) => {
     setStatus((prev) => ({ ...prev, [key]: { pending: false, error } }))
   }, [])
 
