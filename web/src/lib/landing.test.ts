@@ -122,11 +122,11 @@ describe("mergePosters", () => {
 
 // Last, and in order: getLandingPosters keeps what it saved, and when it last
 // failed, in module state, so each test starts where the one before left off.
-// The clock moves forward from T0 and is not reset between them: going back to
+// The clock moves forward from START and is not reset between them: going back to
 // real time would put what was saved in the future.
 describe("getLandingPosters", () => {
   const originalFetch = globalThis.fetch
-  const T0 = new Date("2030-01-01T00:00:00Z").getTime()
+  const START = new Date("2030-01-01T00:00:00Z").getTime()
   let status = 200
   let calls = 0
 
@@ -145,7 +145,7 @@ describe("getLandingPosters", () => {
   })
 
   test("with nothing saved, visitors together share one failing fetch", async () => {
-    setSystemTime(new Date(T0))
+    setSystemTime(new Date(START))
     status = 500
     expect(
       await Promise.all([getLandingPosters(), getLandingPosters()]),
@@ -154,7 +154,7 @@ describe("getLandingPosters", () => {
   })
 
   test("within a minute of a failure, nothing is asked", async () => {
-    setSystemTime(new Date(T0 + 30_000))
+    setSystemTime(new Date(START + 30_000))
     status = 200
     calls = 0
     expect(await getLandingPosters()).toEqual([])
@@ -162,21 +162,21 @@ describe("getLandingPosters", () => {
   })
 
   test("after the minute, the posters are fetched and saved", async () => {
-    setSystemTime(new Date(T0 + 61_000))
+    setSystemTime(new Date(START + 61_000))
     calls = 0
     expect((await getLandingPosters()).length).toBeGreaterThan(0)
     expect(calls).toBe(13)
   })
 
   test("within the day, the saved posters come back without a call", async () => {
-    setSystemTime(new Date(T0 + 12 * 60 * 60_000))
+    setSystemTime(new Date(START + 12 * 60 * 60_000))
     calls = 0
     expect((await getLandingPosters()).length).toBeGreaterThan(0)
     expect(calls).toBe(0)
   })
 
   test("after the day, a failed refresh keeps the saved posters", async () => {
-    setSystemTime(new Date(T0 + 25 * 60 * 60_000))
+    setSystemTime(new Date(START + 25 * 60 * 60_000))
     status = 500
     calls = 0
     const first = await getLandingPosters()
