@@ -51,7 +51,8 @@ export class RowsRateLimitedError extends Error {}
 
 // providers is null for an account, whose services the gateway reads from its
 // own rows; a guest has none there, so it uses the guest routes and sends its
-// ticked services.
+// ticked services. getToken is never called for a guest, so a server-side
+// guest caller with no session (landing.ts) passes null.
 //
 // No client timeout, for watchlist.ts's reason: the gateway gives its agent
 // call watchlistTimeout (20s), after an account's own lookup of up to 2s, and a
@@ -63,7 +64,7 @@ async function rowsFetch<T>(
   path: string,
   body: object | null,
   providers: number[] | null,
-  getToken: GetToken,
+  getToken: GetToken | null,
 ): Promise<T> {
   const guest = providers !== null
   const res = await gatewayFetch(
@@ -94,7 +95,7 @@ export function fetchRows(
 export function fetchRowCards(
   rowId: string,
   providers: number[] | null,
-  getToken: GetToken,
+  getToken: GetToken | null,
 ): Promise<RowCards> {
   return rowsFetch("/rows/cards", { row_id: rowId }, providers, getToken)
 }
