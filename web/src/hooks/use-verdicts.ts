@@ -44,7 +44,7 @@ export function useVerdicts(guest: boolean): VerdictProps {
     setPending: setVerdictPending,
     setSuccess: setVerdictSuccess,
     setFailure: setVerdictFailure,
-  } = useRowStatus<string>()
+  } = useRowStatus()
 
   // Keys writeVerdict has ever touched this session (set or cleared) — the
   // hydration GET below must never let its (possibly stale-by-the-time-it-
@@ -80,8 +80,8 @@ export function useVerdicts(guest: boolean): VerdictProps {
   }, [isLoaded, getToken, guest])
 
   // Shared by setVerdict/clearVerdict: optimistic update, then the write,
-  // reverting on failure — streaming-picker.tsx's toggle() pattern. Optimistic
-  // UI needs a rollback path (ARCHITECTURE.md's Failure rules).
+  // reverting on failure. Optimistic UI needs a rollback path (ARCHITECTURE.md's
+  // Failure rules).
   //
   // expectedVerdict only matters when verdict is undefined (a DELETE): it's
   // the verdict this card is currently showing, sent as ?expect=<verdict> so

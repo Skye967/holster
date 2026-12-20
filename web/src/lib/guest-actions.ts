@@ -17,11 +17,13 @@ export type GuestProviderResult = { ok: true } | { ok: false; reason: string }
 // One provider per call, mirroring the account path's PUT/DELETE
 // /api/subscriptions/{id}. The cookie is read, changed and written here, so the
 // browser never sends a whole list — a list is snapshotted when the call is
-// made, and a second toggle's snapshot can carry a pick the first one has since
-// failed and rolled back. Next dispatches Server Functions one at a time per
-// client, so this read-modify-write cannot lose an update. Next's "Mutating
-// data" guide calls that an implementation detail that may change: if it ever
-// dispatches in parallel, two toggles racing here silently drop one pick.
+// made, so one sent from a second tab would undo the first tab's picks. Two
+// calls at once could still drop a pick, since both would read the same cookie.
+// streaming-picker.tsx's save() waits for each before sending the next. That
+// doesn't cover a retry after a timeout, or a second save after leaving the page
+// during the first: those rely on Next sending a client's actions one at a time,
+// which its "Mutating data" guide calls an implementation detail that may
+// change, and which a navigation can interrupt. Two tabs can still race.
 //
 // A Server Function, not document.cookie: only a server-side cookies().set can
 // write an httpOnly cookie, and the revalidatePath below is what drops the

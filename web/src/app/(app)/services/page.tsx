@@ -12,7 +12,10 @@ export default async function ServicesPage() {
         actually watch.
       </p>
       <div className="mt-6">
-        <StreamingPicker guestProviders={guestProviders} />
+        <StreamingPicker
+          key={guestProviders === null ? "account" : "guest"}
+          guestProviders={guestProviders}
+        />
       </div>
     </div>
   )

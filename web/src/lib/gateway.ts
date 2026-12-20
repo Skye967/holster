@@ -5,12 +5,13 @@
 
 export class GatewaySessionExpiredError extends Error {}
 
+export class GatewayTimeoutError extends Error {}
+
 // Shared by every call site needing a bound on a gateway round trip that may
 // include gatewayFetch's own 401-retry (subscriptions.ts, chat-socket.ts).
-// Sized against the worst case: subscriptions.ts's /api/subscriptions call
-// can block on providersRefreshTimeout (15s, gateway/providers.go).
-// chat-socket.ts's mintTicket has no such I/O — it just rides along at the
-// same bound.
+// Both only touch the database there, so this is far longer than a healthy call
+// takes. streaming-picker.tsx's guest save shares the bound, though it calls a
+// Server Function rather than the gateway.
 export const GATEWAY_CALL_TIMEOUT_MS = 10000
 
 // The one user-facing message for GatewaySessionExpiredError, shared so it
@@ -65,7 +66,10 @@ export type GetToken = (opts?: {
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout>
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("gateway call timed out")), ms)
+    timer = setTimeout(
+      () => reject(new GatewayTimeoutError("gateway call timed out")),
+      ms,
+    )
   })
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }

@@ -5,28 +5,30 @@ import { Search } from "lucide-react"
 import Image from "next/image"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import { useRowStatus } from "@/hooks/use-row-status"
-import { gatewayErrorText, gatewayFetch } from "@/lib/gateway"
+import {
+  GATEWAY_CALL_TIMEOUT_MS,
+  GatewayTimeoutError,
+  gatewayErrorText,
+  gatewayFetch,
+  withTimeout,
+} from "@/lib/gateway"
 import { MAX_GUEST_PROVIDERS } from "@/lib/guest"
 import { setGuestProvider } from "@/lib/guest-actions"
 import { setSubscription } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 
-const GUEST_CAP_TEXT = `Guests can pick up to ${MAX_GUEST_PROVIDERS} services — sign in to add more`
+const GUEST_CAP_TEXT = "That's the most services you can add as a guest"
 
-// setGuestProvider reports a refusal as a value, not a throw, so this carries
-// it into the shared catch below where every other write failure is handled.
-class GuestWriteError extends Error {
-  constructor(readonly reason: string) {
-    super(reason)
-  }
-}
+const SAVE_FAILED_TEXT = "Couldn't save that — try again"
+
+// How long the button says the save worked.
+const SAVED_MESSAGE_MS = 3000
 
 // Always-visible providers, picked by hand rather than TMDB's display_priority
 // — that ranking surfaces channel add-ons and split paid tiers (Paramount+ and
@@ -50,24 +52,28 @@ interface ProviderEntry {
   provider_name: string
   logo_url: string | null
   display_priority: number
+  // What is saved. A row's switch shows this unless the row is in `changed`.
   subscribed: boolean
 }
 
 // Hand-picked defaults in DEFAULT_PROVIDER_IDS order, plus anything else the
-// user has subscribed to via search — otherwise a service added through
-// search vanishes the moment the search box is cleared. Split out of the
-// component body so the ternary that calls it only pays for this when
-// there's no search term.
+// user has subscribed to or changed via search — otherwise a service found
+// through search vanishes the moment the search box is cleared, taking a change
+// about to be saved out of sight. Split out of the component body so the
+// ternary that calls it only pays for this when there's no search term.
 function defaultProviders(
   providers: ProviderEntry[],
   sorted: ProviderEntry[],
+  changed: ReadonlySet<number>,
 ): ProviderEntry[] {
   const byId = new Map(providers.map((p) => [p.provider_id, p]))
   const defaults = DEFAULT_PROVIDER_IDS.map((id) => byId.get(id)).filter(
     (p): p is ProviderEntry => p !== undefined,
   )
   const extras = sorted.filter(
-    (p) => p.subscribed && !DEFAULT_PROVIDER_IDS.includes(p.provider_id),
+    (p) =>
+      (p.subscribed || changed.has(p.provider_id)) &&
+      !DEFAULT_PROVIDER_IDS.includes(p.provider_id),
   )
   return [...defaults, ...extras]
 }
@@ -76,8 +82,13 @@ function defaultProviders(
 // streaming_subscriptions) and the cookie's ids for a guest (lib/guest.ts),
 // as the server read them — the same shape ChatSessionProvider takes.
 //
-// onboarding adds the way on to /browse under the list: "Skip for now" until
-// a service is ticked, then "Continue". It lives here because the ticks do.
+// A switch only marks a change; a button saves them all. That is "Apply" beside
+// the search box, or with `onboarding`, the "Continue" under the list that also
+// moves on to /browse.
+//
+// Callers key this on guest or account: unsaved changes are stored as
+// differences from what is saved, so carried from one to the other they would
+// mean the opposite.
 export function StreamingPicker({
   guestProviders,
   onboarding = false,
@@ -90,39 +101,53 @@ export function StreamingPicker({
   const guest = guestProviders !== null
   // Read once, when the catalog lands, to seed each row's switch. A ref rather
   // than the prop directly because setGuestProvider revalidates this layout on
-  // every toggle: as a dependency of the load effect below, the fresh prop
-  // would refetch the catalog and rebuild the list under an in-flight toggle.
+  // every write: as a dependency of the load effect below, the fresh prop
+  // would refetch the catalog and rebuild the list in the middle of a save.
   // Never written — the cookie is the source of truth for a guest's picks, and
   // it is maintained server-side.
   const initialGuestIds = useRef(guestProviders)
   const [providers, setProviders] = useState<ProviderEntry[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [search, setSearch] = useState("")
-  // Per-row mutation status, keyed by provider_id — pending disables that
-  // row's Switch so a second click can't race the first write, error shows
-  // an inline message on revert.
-  const {
-    status: rowStatus,
-    setPending,
-    setSuccess,
-    setFailure,
-  } = useRowStatus<number>()
+  // The services whose switch differs from what is saved, by provider_id.
+  const [changed, setChanged] = useState<ReadonlySet<number>>(new Set())
+  const [errors, setErrors] = useState<Record<number, string>>({})
+  const [phase, setPhase] = useState<"idle" | "saving" | "saved">("idle")
+  const saving = phase === "saving"
+  const applyRef = useRef<HTMLButtonElement>(null)
+  const mounted = useRef(false)
 
   // A guest needs nothing from Clerk, so a guest's `ready` doesn't wait on
   // isLoaded; a signed-in user's does, since the load needs a token. Derived
   // rather than tested inside the load: isLoaded still flips false->true
   // underneath a guest, and as a dependency that re-runs the load, refetching
-  // the catalog and rebuilding the list out from under an in-flight toggle.
+  // the catalog and rebuilding the list out from under unsaved changes.
   // chat-socket.ts derives its own `ready` the same way, for the same reason.
   const ready = guest || isLoaded
 
-  // Used for the cap message and the onboarding button below, so the rendered
-  // rows are close enough — the cookie, not this, is what the cap is actually
-  // enforced against. Before the catalog loads, a guest's count is the
-  // cookie's, as the server read it; an account's is unknown until then.
-  const subscribedCount = providers
-    ? providers.reduce((n, p) => (p.subscribed ? n + 1 : n), 0)
+  const isTicked = (p: ProviderEntry) =>
+    p.subscribed !== changed.has(p.provider_id)
+  // Counted from the rendered rows, so it misses a saved service the catalog
+  // no longer lists. Close enough for the cap message and the onboarding
+  // button: setGuestProvider enforces the cap against the cookie itself.
+  // Before the catalog loads, a guest's count is the cookie's, as the server
+  // read it; an account's is unknown until then.
+  const tickedCount = providers
+    ? providers.filter(isTicked).length
     : (guestProviders?.length ?? 0)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (phase !== "saved") return
+    const timer = setTimeout(() => setPhase("idle"), SAVED_MESSAGE_MS)
+    return () => clearTimeout(timer)
+  }, [phase])
 
   useEffect(() => {
     if (!ready) return
@@ -159,95 +184,137 @@ export function StreamingPicker({
     }
   }, [ready, getToken, guest])
 
-  const toggle = useCallback(
-    async (providerId: number, subscribed: boolean) => {
-      // Refused up front so the switch never flips on only to bounce back.
-      // Counted from the rendered rows, which can lag a write still in flight;
-      // that only costs a redundant round trip, since setGuestProvider enforces
-      // the same cap server-side and its "cap" result lands on the same copy.
-      if (guest && subscribed && subscribedCount >= MAX_GUEST_PROVIDERS) {
-        setFailure(providerId, GUEST_CAP_TEXT)
-        return
-      }
-      // Starting fresh with {pending: true} also clears any stale error from a
-      // previous failed attempt on this row — set before the optimistic update
-      // and the first await, so a second click is already disabled by the time
-      // React re-renders.
-      setPending(providerId)
-      // Optimistic: flip immediately, revert with an inline message if the
-      // write fails, and never showing a status code while doing it.
-      setProviders(
-        (prev) =>
-          prev?.map((p) =>
-            p.provider_id === providerId ? { ...p, subscribed } : p,
-          ) ?? prev,
-      )
+  function toggle(p: ProviderEntry) {
+    const providerId = p.provider_id
+    if (guest && !isTicked(p) && tickedCount >= MAX_GUEST_PROVIDERS) {
+      setErrors((prev) => ({ ...prev, [providerId]: GUEST_CAP_TEXT }))
+      return
+    }
+    setChanged((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(providerId)) next.add(providerId)
+      return next
+    })
+    // Any flip can make room under the cap, so every row's cap message goes.
+    setErrors((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).filter(
+          ([id, text]) => Number(id) !== providerId && text !== GUEST_CAP_TEXT,
+        ),
+      ),
+    )
+    setPhase("idle")
+  }
 
-      try {
-        if (guest) {
-          // A Server Function can fail like a fetch, so it gets the same
-          // optimistic-then-revert treatment as the account path. One provider
-          // per call: the cookie is read and rewritten server-side, so nothing
-          // here holds a set that could go stale against it.
-          const result = await setGuestProvider(providerId, subscribed)
-          if (!result.ok) throw new GuestWriteError(result.reason)
-        } else {
-          await setSubscription(getToken, providerId, subscribed)
-          // Drops the pages Next kept for the Back button, which were rendered
-          // with the old services; without it, Back can still say none are
-          // picked. A guest's action does this with revalidatePath.
-          router.refresh()
+  function discard() {
+    // This button unmounts once nothing is changed, which would drop keyboard
+    // focus to the top of the page.
+    applyRef.current?.focus()
+    setChanged(new Set())
+    setErrors({})
+  }
+
+  async function save() {
+    setPhase("saving")
+    setErrors({})
+
+    // Removals first: a guest at the cap who swaps one service for another
+    // would otherwise have the new one refused.
+    const writes = (providers ?? [])
+      .filter((p) => changed.has(p.provider_id))
+      .map((p) => ({ id: p.provider_id, subscribed: !p.subscribed }))
+      .sort((a, b) => Number(a.subscribed) - Number(b.subscribed))
+    const failures = new Map<number, string>()
+    if (guest) {
+      // One at a time: each call reads and rewrites the same cookie, so two at
+      // once could drop a pick (guest-actions.ts).
+      let stalled = false
+      for (const { id, subscribed } of writes) {
+        // Next holds later actions behind a stalled one, so sending more would
+        // only time out too, and could still save after the row says it failed.
+        if (stalled) {
+          failures.set(id, SAVE_FAILED_TEXT)
+          continue
         }
-        setSuccess(providerId)
-      } catch (err) {
-        setProviders(
-          (prev) =>
-            prev?.map((p) =>
-              p.provider_id === providerId
-                ? { ...p, subscribed: !subscribed }
-                : p,
-            ) ?? prev,
-        )
-        setFailure(
-          providerId,
-          err instanceof GuestWriteError && err.reason === "cap"
-            ? GUEST_CAP_TEXT
-            : gatewayErrorText(err, "Couldn't save that — try again"),
-        )
+        try {
+          const result = await withTimeout(
+            setGuestProvider(id, subscribed),
+            GATEWAY_CALL_TIMEOUT_MS,
+          )
+          if (!result.ok) {
+            failures.set(
+              id,
+              result.reason === "cap" ? GUEST_CAP_TEXT : SAVE_FAILED_TEXT,
+            )
+          }
+        } catch (err) {
+          failures.set(id, SAVE_FAILED_TEXT)
+          stalled = err instanceof GatewayTimeoutError
+        }
       }
-    },
-    [
-      getToken,
-      guest,
-      router,
-      subscribedCount,
-      setPending,
-      setSuccess,
-      setFailure,
-    ],
-  )
+    } else {
+      await Promise.all(
+        writes.map(async ({ id, subscribed }) => {
+          try {
+            await setSubscription(getToken, id, subscribed)
+          } catch (err) {
+            failures.set(id, gatewayErrorText(err, SAVE_FAILED_TEXT))
+          }
+        }),
+      )
+      // Drops the pages Next kept for the Back button, which were rendered
+      // with the old services; without it, Back can still say none are
+      // picked. A guest's action does this with revalidatePath.
+      if (failures.size < writes.length) router.refresh()
+    }
 
-  // Computed from the rendered rows, so a write that fails and flips back
-  // takes the button back with it. Shown while loading and after a load error
-  // too: skipping must never depend on the catalog. Disabled while a write is
-  // in flight, so /browse isn't rendered before the pick is saved; Base UI
-  // then stops the Link's click, and aria-disabled is what an <a> can be
-  // styled by.
-  const picked = subscribedCount > 0
-  const saving = Object.values(rowStatus).some((s) => s.pending)
+    if (onboarding && failures.size === 0) {
+      // The phase stays "saving", so everything is locked until /browse
+      // replaces this page. Someone who already left by the menu stays there,
+      // but a menu page still loading is overridden: this one is mounted until
+      // it arrives.
+      if (mounted.current) router.push("/browse")
+      return
+    }
+
+    setProviders(
+      (prev) =>
+        prev?.map((p) =>
+          changed.has(p.provider_id) && !failures.has(p.provider_id)
+            ? { ...p, subscribed: !p.subscribed }
+            : p,
+        ) ?? prev,
+    )
+    setChanged(new Set(failures.keys()))
+    setErrors(Object.fromEntries(failures))
+    // A search could be hiding the rows that failed, and their messages.
+    if (failures.size > 0) setSearch("")
+    setPhase(failures.size > 0 ? "idle" : "saved")
+  }
+
+  // Shown while loading and after a load error too: skipping must never depend
+  // on the catalog.
   const next = onboarding ? (
-    <Button
-      render={<Link href="/browse" />}
-      nativeButton={false}
-      disabled={saving}
-      variant={picked ? "default" : "link"}
-      className={cn(
-        "mt-4 h-11 aria-disabled:opacity-50 sm:h-8",
-        !picked && "px-0",
-      )}
-    >
-      {picked ? "Continue" : "Skip for now"}
-    </Button>
+    tickedCount > 0 || changed.size > 0 ? (
+      <Button
+        onClick={() => (changed.size > 0 ? save() : router.push("/browse"))}
+        disabled={saving}
+        focusableWhenDisabled
+        size="lg"
+        className="mt-4 h-11 aria-disabled:opacity-50 sm:h-9"
+      >
+        {saving ? "Saving…" : "Continue"}
+      </Button>
+    ) : (
+      <Button
+        render={<Link href="/browse" />}
+        nativeButton={false}
+        variant="link"
+        className="mt-4 h-11 px-0 sm:h-9"
+      >
+        Skip for now
+      </Button>
+    )
   ) : null
 
   if (loadError) {
@@ -280,19 +347,61 @@ export function StreamingPicker({
   )
   const visible = term
     ? sorted.filter((p) => p.provider_name.toLowerCase().includes(term))
-    : defaultProviders(providers, sorted)
+    : defaultProviders(providers, sorted, changed)
+
+  const applyLabel = saving
+    ? "Applying…"
+    : phase === "saved"
+      ? "✓ Services updated"
+      : changed.size === 0
+        ? "Apply changes"
+        : `Apply ${changed.size} ${changed.size === 1 ? "change" : "changes"}`
 
   return (
     <>
       <div className="space-y-4">
-        <div className="relative">
-          <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search for a streaming service…"
-            className="h-9 pl-8"
-          />
+        <div className="flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search for a streaming service…"
+              className="h-11 pl-8 sm:h-9"
+            />
+          </div>
+          {onboarding ? null : (
+            <>
+              {changed.size > 0 ? (
+                <Button
+                  variant="ghost"
+                  size="lg"
+                  className="h-11 sm:h-9"
+                  onClick={discard}
+                  disabled={saving}
+                >
+                  Discard
+                </Button>
+              ) : null}
+              <Button
+                ref={applyRef}
+                size="lg"
+                onClick={save}
+                disabled={saving || changed.size === 0}
+                focusableWhenDisabled
+                className={cn(
+                  "h-11 sm:h-9",
+                  phase !== "saved" && "aria-disabled:opacity-50",
+                )}
+              >
+                {applyLabel}
+              </Button>
+              {/* A new label on the focused button isn't reliably read out. */}
+              <p aria-live="polite" className="sr-only">
+                {phase === "saved" ? "Services updated" : ""}
+              </p>
+            </>
+          )}
         </div>
 
         {visible.length === 0 ? (
@@ -329,16 +438,19 @@ export function StreamingPicker({
                   <span className="block truncate text-sm">
                     {p.provider_name}
                   </span>
-                  {rowStatus[p.provider_id]?.error ? (
-                    <span className="block text-xs text-destructive">
-                      {rowStatus[p.provider_id]?.error}
+                  {errors[p.provider_id] ? (
+                    <span
+                      role="alert"
+                      className="block text-xs text-destructive"
+                    >
+                      {errors[p.provider_id]}
                     </span>
                   ) : null}
                 </div>
                 <Switch
-                  checked={p.subscribed}
-                  disabled={rowStatus[p.provider_id]?.pending ?? false}
-                  onCheckedChange={(checked) => toggle(p.provider_id, checked)}
+                  checked={isTicked(p)}
+                  disabled={saving}
+                  onCheckedChange={() => toggle(p)}
                   aria-label={`Subscribed to ${p.provider_name}`}
                 />
               </li>

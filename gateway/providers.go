@@ -263,7 +263,7 @@ func (h *Handler) subscriptions(w http.ResponseWriter, r *http.Request) {
 }
 
 // setSubscription is PUT/DELETE /api/subscriptions/{providerID} — one
-// service, toggled immediately, no request body — a toggle saves on flip.
+// service, no request body. The picker sends one call per changed service.
 // PUT is the idempotent "make it subscribed" (on conflict do
 // nothing — ticking an already-ticked service is a no-op, not an error);
 // DELETE is "make it not."

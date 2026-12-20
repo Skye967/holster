@@ -22,7 +22,11 @@ export default async function OnboardingPage() {
         actually watch.
       </p>
       <div className="mt-6">
-        <StreamingPicker guestProviders={guestProviders} onboarding />
+        <StreamingPicker
+          key={guestProviders === null ? "account" : "guest"}
+          guestProviders={guestProviders}
+          onboarding
+        />
       </div>
     </div>
   )
