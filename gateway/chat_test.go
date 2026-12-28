@@ -589,6 +589,42 @@ func TestAgentPickWatchLinkSurvivesANilRoundTrip(t *testing.T) {
 	}
 }
 
+// A show's facts pass through from /titles; a chat pick, or a movie's null,
+// leaves the keys out rather than sending nulls.
+func TestAgentPickCarriesShowFactsOnlyWhenSent(t *testing.T) {
+	cases := []struct {
+		name, in string
+		want     []string
+		absent   []string
+	}{
+		{"show", `{"seasons":4,"status":"Ended"}`, []string{`"seasons":4`, `"status":"Ended"`}, nil},
+		{"chat pick", `{}`, nil, []string{`"seasons"`, `"status"`}},
+		{"movie", `{"seasons":null,"status":null}`, nil, []string{`"seasons"`, `"status"`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p agentPick
+			if err := json.Unmarshal([]byte(tc.in), &p); err != nil {
+				t.Fatal(err)
+			}
+			out, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(string(out), w) {
+					t.Errorf("json.Marshal() = %s, missing %s", out, w)
+				}
+			}
+			for _, a := range tc.absent {
+				if strings.Contains(string(out), a) {
+					t.Errorf("json.Marshal() = %s, want no %s", out, a)
+				}
+			}
+		})
+	}
+}
+
 // --- full connection: ticket -> WS -> turn --------------------------------
 
 func fakeAgentEvents(events ...agentEvent) agentCaller {

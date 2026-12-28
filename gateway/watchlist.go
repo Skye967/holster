@@ -12,9 +12,10 @@ import (
 
 // watchlistTimeout bounds the gateway's call to the agent's POST /titles —
 // same reasoning as providersRefreshTimeout (providers.go), but higher: the
-// agent runs one concurrent title+availability fetch pair per item, so
-// worst-case latency tracks the slowest single item's TMDB retry wait, not
-// providersRefreshTimeout's two-calls-total case. servePage (results.go)
+// agent makes one TMDB call per title it has not kept, a list's paced at
+// about 25 a second (holster_catalog's WATCHLIST_CALLS_PER_SECOND), so about
+// 500 new titles outlast it. The agent goes on fetching after the gateway
+// gives up and keeps each answer, so a retry finds them. servePage (results.go)
 // uses it too, though a page runs three stages in turn (name lookups,
 // discover, enrichment), each with its own retry wait, so a slow TMDB can
 // 503 a page the agent then finishes anyway. The browse rows (rows.go) and
@@ -90,11 +91,11 @@ func newAgentTitlesCaller(client *http.Client, baseURL string) agentTitlesCaller
 	}
 }
 
-// watchlist is GET /api/watchlist: every want_to_watch
-// title, enriched fresh from TMDB on every call — title_verdicts holds only
-// tmdb_id/media_type/verdict, nothing to re-serve even if this wanted to,
-// which is what makes "re-check availability at read time" the only
-// possible read path here, not a design choice made in this handler.
+// watchlist is GET /api/watchlist: every want_to_watch title, enriched by
+// the agent. title_verdicts holds only tmdb_id/media_type/verdict, so the
+// saved list and the caller's services are read here on every call, and the
+// agent supplies the rest: TMDB's answer for each title, kept up to 6 hours
+// (holster_catalog's TitleCache), so where a title streams can be that old.
 func (h *Handler) watchlist(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 

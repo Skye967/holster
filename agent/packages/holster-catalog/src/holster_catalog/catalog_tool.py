@@ -60,6 +60,8 @@ model.
 from __future__ import annotations
 
 import asyncio
+import heapq
+import itertools
 import json
 import logging
 import random
@@ -67,13 +69,14 @@ import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
-from typing import Any, Literal, TypedDict, cast, get_args
+from datetime import date, datetime, timedelta
+from typing import Annotated, Any, Literal, TypedDict, cast, get_args
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import SystemMessage
 from langchain_core.prompts import ChatPromptTemplate, PromptTemplate
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -87,6 +90,7 @@ from holster_catalog.tmdb import (
     PAGE_SIZE,
     TV_GENRES,
     DiscoverSort,
+    FullTitle,
     MediaType,
     Monetization,
     OriginalLanguage,
@@ -98,6 +102,9 @@ from holster_catalog.tmdb import (
     TMDBError,
     TMDBUnavailable,
     WatchAvailability,
+    _checked_region,
+    _recall,
+    _remember,
     gather_all,
     genre_names,
 )
@@ -962,11 +969,7 @@ async def _safe_availability(
     """watch_providers(), degraded to None — not an empty result.
     watch_providers() already returns empty arrays, not an error, for a
     title genuinely unavailable in the region, so a failed check must stay
-    distinct from that — see _enrich_pick for why the distinction matters.
-
-    Takes media_type/tmdb_id directly, not a Title, so a caller that hasn't
-    resolved a Title yet (enrich_known_title) can still run this
-    concurrently with the lookup that would produce one."""
+    distinct from that — see _enrich_pick for why the distinction matters."""
     return await _safe(
         client.watch_providers(
             media_type=media_type, tmdb_id=tmdb_id, watch_region=watch_region
@@ -976,10 +979,10 @@ async def _safe_availability(
     )
 
 
-# How many rental stores a card names. Three, like tmdb.py's CAST_LIMIT — the
-# card's other list of names cut to a readable few — with the watch page those
-# names link to carrying the rest, when TMDB gave one. Capped by the producer,
-# the way CAST_LIMIT is capped in tmdb.py, rather than left to the caller.
+# How many rental stores a card names. Three, a readable few, with the watch
+# page those names link to carrying the rest, when TMDB gave one. Capped by the
+# producer, the way CAST_LIMIT is capped in tmdb.py, rather than left to the
+# caller.
 RENT_STORE_LIMIT = 3
 
 
@@ -1017,7 +1020,7 @@ def _merge_enrichment(
     wanted: set[int],
 ) -> dict[str, Any]:
     """The dict-merge step shared by _enrich_pick (discover()'s picks) and
-    enrich_known_title (a watchlist's already-known ids) — same fields and
+    _known_title_card (a watchlist's already-known ids) — same fields and
     the same None-vs-[] rule either way.
 
     available_on is filtered to `wanted` (the caller's own subscriptions)
@@ -1087,14 +1090,9 @@ async def _safe_title_with_details(
     client: TMDBClient, media_type: MediaType, tmdb_id: int
 ) -> tuple[Title, TitleDetails] | None:
     """title_with_details(), degraded to None on TMDBError — same _safe
-    ethos as _safe_details/_safe_availability. A clean 404
-    (title_with_details() returning None because TMDB has no page for this
-    id) and a transient TMDBError/TMDBUnavailable both collapse to this same
-    None: the caller (enrich_known_title) can't tell "gone" from "TMDB is
-    down" from this alone and doesn't need to: stored data degrades rather
-    than fails (ARCHITECTURE.md's Failure rules) — either way the saved
-    title still has to show up with a way to remove it, not vanish.
-    _one_taste_line is a second caller, for the same reason."""
+    ethos as _safe_details/_safe_availability. A clean 404 and a transient
+    TMDBError/TMDBUnavailable both collapse to this same None, which
+    _one_taste_line reads as "drop this line": a taste hint is a nudge."""
     return await _safe(
         client.title_with_details(media_type=media_type, tmdb_id=tmdb_id),
         tmdb_id=tmdb_id,
@@ -1102,11 +1100,11 @@ async def _safe_title_with_details(
     )
 
 
-# enrich_known_title's placeholder for a title whose base lookup failed or
-# no longer resolves — every key a resolved pick has (empty/null values),
-# so the caller (and its tests) has one shared source of truth rather than
-# a second hand-typed copy of the enriched-pick shape. See that function's
-# docstring for why the key set must match exactly.
+# _known_title_card's placeholder for a title whose lookup failed or no
+# longer resolves — every key a resolved card has (empty/null values), so the
+# caller (and its tests) has one shared source of truth rather than a second
+# hand-typed copy of the card's shape. See enrich_watchlist's docstring for why
+# the key set must match exactly.
 _UNAVAILABLE_PLACEHOLDER: dict[str, Any] = {
     "title": "",
     "year": None,
@@ -1121,46 +1119,29 @@ _UNAVAILABLE_PLACEHOLDER: dict[str, Any] = {
     "available_on": None,
     "rent_on": None,
     "watch_link": None,
+    "seasons": None,
+    "status": None,
     "unavailable": True,
 }
 
 
-async def enrich_known_title(
-    client: TMDBClient,
-    watch_region: str,
-    wanted: set[int],
-    media_type: MediaType,
-    tmdb_id: int,
+def _known_title_card(
+    ref: TitleRef, answer: FullTitle | None, wanted: set[int]
 ) -> dict[str, Any]:
-    """The by-id counterpart to _enrich_pick, for a title_verdicts row
-    rather than a discover() candidate — no model call, just TMDB lookups run fresh
-    every time.
-
-    Never raises and never returns None: title_verdicts is stored data, so
-    a saved title always appears in the result — stored data degrades rather
-    than fails (ARCHITECTURE.md's Failure rules) — when
-    the base lookup fails or the id no longer resolves on TMDB, the result
-    still carries every key a resolved pick does (_UNAVAILABLE_PLACEHOLDER),
-    enough for the caller to render a minimal row with a working remove
-    action instead of losing the row silently. Same key set either way, on
-    purpose: gateway/chat.go's agentPick and web/src/lib/chat-socket.ts's
-    AgentPick declare genre_ids/genre_names/cast as plain (non-nullable)
-    arrays — a sparse dict missing those keys would decode as Go nil slices
-    and re-marshal as JSON null, breaking that contract for a case nothing
-    downstream is built to expect."""
-    result, availability = await asyncio.gather(
-        _safe_title_with_details(client, media_type, tmdb_id),
-        _safe_availability(client, media_type, tmdb_id, watch_region),
-    )
-    if result is None:
+    """One /titles card: a kept or fresh answer, cut to the caller's own
+    services here, so the services are never part of what TitleCache keeps."""
+    if answer is None:
         return {
-            "tmdb_id": tmdb_id,
-            "media_type": media_type,
+            "tmdb_id": ref.tmdb_id,
+            "media_type": ref.media_type,
             **_UNAVAILABLE_PLACEHOLDER,
         }
-    title, details = result
     return {
-        **_merge_enrichment(title, details, availability, wanted),
+        **_merge_enrichment(
+            answer["title"], answer["details"], answer["availability"], wanted
+        ),
+        "seasons": answer["seasons"],
+        "status": answer["status"],
         "unavailable": False,
     }
 
@@ -1326,10 +1307,10 @@ async def lookup_title(
       about a named title is not a recommendation — "is Heat on my services"
       deserves an answer whether or not Heat is already marked seen.
 
-    _enrich_pick, not enrich_known_title: the Title is already in hand from
-    the search, so a failed details call costs runtime and cast, never the
-    name. enrich_known_title's _UNAVAILABLE_PLACEHOLDER would blank the card
-    instead, and both gateway/chat.go's agentPick and
+    _enrich_pick, not the watchlist's TMDBClient.full_title(): the Title is
+    already in hand from the search, so a failed details call costs runtime
+    and cast, never the name. The watchlist's _UNAVAILABLE_PLACEHOLDER would
+    blank the card instead, and both gateway/chat.go's agentPick and
     web/src/lib/chat-socket.ts's AgentPick document `unavailable` as absent on
     every /chat pick.
 
@@ -1384,34 +1365,242 @@ class TitlesRequest(BaseModel):
     """POST /titles' request body — a caller-supplied list of already-known
     ids to enrich, plus the real user context the catalog calls need
     (CLAUDE.md: "Every catalog query carries `watch_region`, except
-    `/search/multi`.")."""
+    `/search/multi`."). A malformed region fails here, as a 422, rather than
+    inside full_title() as a 500."""
 
-    watch_region: str
+    watch_region: Annotated[str, AfterValidator(_checked_region)]
     watch_providers: list[int] = Field(default_factory=list)
     items: list[TitleRef]
+
+
+# How long a /titles answer is kept: where a title streams, and its rating,
+# can be up to this old. Accepted here as for rows.py's ROW_TTL;
+# title_with_details() and the taste lookup never keep a rating.
+TITLE_TTL = timedelta(hours=6)
+
+# The most answers a TitleCache holds, least recently used dropped first. The
+# keys come from saved titles and the details window, one per title and
+# region. An answer measures about 5-10 KB, its stores' names and logos most
+# of it, so a full cache is at most about 50 MB.
+TITLE_CACHE_MAX_ENTRIES = 5_000
+
+# How fast a list's new titles are asked for, one call each. TMDB allows about
+# 40 a second for all of Holster, and chat and Browse share the same
+# TMDBClient unpaced. Only the first attempt is paced: TMDBClient._get's
+# retries of a 429, a 5xx or a connection error are sent outside it, so a bad
+# stretch goes above this rate. 100 new titles take about 4 seconds; past
+# about 500 the queue outlasts the gateway's watchlistTimeout
+# (gateway/watchlist.go), and the fetches go on so that a later visit finds
+# them kept.
+WATCHLIST_CALLS_PER_SECOND = 25
+
+# media_type, tmdb_id, watch_region.
+type _TitleKey = tuple[MediaType, int, str]
+
+
+class TitleCache:
+    """What /titles fetched, each served for TITLE_TTL, up to
+    TITLE_CACHE_MAX_ENTRIES of them, and the queue a list's fetches wait in.
+    One instance per process, like TMDBClient and rows.py's RowCache, whose
+    shape this follows. An entry's age is read from the ``now`` the caller
+    passes, so a queued answer counts its age from the request that asked.
+
+    An answer is kept only when it was read whole: a failed call (None) and
+    an answer whose availability could not be read are returned but not
+    kept, so the next visit asks again rather than serving a failure for
+    hours. A title TMDB no longer has is asked about again on every visit:
+    _safe returns the same None for it as for a failure.
+
+    The queue is one for every caller, at one rate, but it is not first come
+    first served. Each fetch waits at a place, its position among its own
+    visit's new titles, and the lowest place goes next: every list's first new
+    title goes before any list's second, so a short list is not held behind a
+    long one. A visit that joins a fetch still waiting queues its turn again
+    at its own place, so the fetch goes at the nearer of the two.
+
+    The cards built from an answer share its lists. Changing one changes it
+    for every caller the answer serves."""
+
+    def __init__(self, per_second: float = WATCHLIST_CALLS_PER_SECOND) -> None:
+        self._answers: dict[_TitleKey, tuple[datetime, FullTitle]] = {}
+        # Queued fetches still running, each with its turn. A visit that
+        # repeats one, such as a retry after the gateway gave up or another
+        # list with the same title, joins it rather than fetching the title
+        # again.
+        self._pending: dict[
+            _TitleKey, tuple[asyncio.Task[FullTitle | None], asyncio.Future[None]]
+        ] = {}
+        self._interval = 1 / per_second
+        # Fetches waiting for their turn: (place, arrival, released when due).
+        # Arrival breaks a tie in place in the order the fetches came. A fetch
+        # that several visits asked for is in it once per visit, under one turn.
+        self._waiting: list[tuple[int, int, asyncio.Future[None]]] = []
+        self._arrivals = itertools.count()
+        self._dispatcher: asyncio.Task[None] | None = None
+
+    def peek(self, key: _TitleKey, now: datetime) -> FullTitle | None:
+        """The key's answer if it is kept and not expired. An expired one is
+        dropped here rather than left as the most recently used."""
+        if key not in self._answers:
+            return None
+        fetched_at, answer = _recall(self._answers, key)
+        if now - fetched_at >= TITLE_TTL:
+            del self._answers[key]
+            return None
+        return answer
+
+    def put(self, key: _TitleKey, now: datetime, answer: FullTitle | None) -> None:
+        """Keep an answer that was read whole; drop anything less."""
+        if answer is not None and answer["availability"] is not None:
+            _remember(self._answers, key, (now, answer), TITLE_CACHE_MAX_ENTRIES)
+
+    async def queued(
+        self,
+        key: _TitleKey,
+        now: datetime,
+        fetch: Callable[[], Awaitable[FullTitle | None]],
+        *,
+        place: int,
+    ) -> FullTitle | None:
+        """The key's answer, from a fetch already on its way, moved up to
+        ``place`` if it waits further back, or one that waits at ``place`` in
+        the queue. The caller has already found it not kept. The fetch is a
+        task of its own, so it runs on, and its answer is kept, after the
+        caller stops waiting."""
+        pending = self._pending.get(key)
+        if pending is None:
+            turn = asyncio.get_running_loop().create_future()
+            task = asyncio.create_task(self._fill(key, now, fetch, turn))
+            self._pending[key] = (task, turn)
+        else:
+            task, turn = pending
+        if not turn.done():
+            self._line_up(place, turn)
+        # Cancelling a caller that awaits a task cancels the task, and with it
+        # the other callers' fetch. shield() stops that.
+        return await asyncio.shield(task)
+
+    async def _fill(
+        self,
+        key: _TitleKey,
+        now: datetime,
+        fetch: Callable[[], Awaitable[FullTitle | None]],
+        turn: asyncio.Future[None],
+    ) -> FullTitle | None:
+        try:
+            await turn
+            # The details window skips the queue, and may have kept this
+            # title while this fetch waited.
+            if (kept := self.peek(key, now)) is not None:
+                return kept
+            answer = await fetch()
+        except Exception:
+            # Logged here because, once every caller has stopped waiting,
+            # nothing else reads it. _safe has already turned TMDB's own
+            # failures into None, so this is a bug.
+            logger.exception("title fetch failed for %s", key)
+            raise
+        finally:
+            del self._pending[key]
+        self.put(key, now, answer)
+        return answer
+
+    def _line_up(self, place: int, turn: asyncio.Future[None]) -> None:
+        heapq.heappush(self._waiting, (place, next(self._arrivals), turn))
+        # No lock: nothing awaits between _dispatch finding the queue empty
+        # and returning, so a dispatcher that is not done will see this turn.
+        if self._dispatcher is None or self._dispatcher.done():
+            self._dispatcher = asyncio.create_task(self._dispatch())
+
+    async def _dispatch(self) -> None:
+        """Release one waiting fetch per interval, lowest place first, until
+        none is left. It waits out the interval after its last release before
+        it ends, so a fetch that comes just after still waits its turn. The
+        next release time is kept as a running total, so time spent releasing
+        does not slow the rate; after a stall of more than an interval it
+        restarts from now rather than catching up in a burst."""
+        loop = asyncio.get_running_loop()
+        next_at = loop.time()
+        while self._waiting:
+            _, _, turn = heapq.heappop(self._waiting)
+            # Released already from a nearer place the same fetch was also
+            # queued at, or cancelled while waiting (the loop shutting down):
+            # it takes no turn.
+            if turn.done():
+                continue
+            turn.set_result(None)
+            next_at += self._interval
+            if next_at < (now := loop.time()):
+                next_at = now + self._interval
+            await asyncio.sleep(next_at - loop.time())
 
 
 async def enrich_watchlist(
     client: TMDBClient,
     *,
+    cache: TitleCache,
     watch_region: str,
     watch_providers: list[int],
     items: list[TitleRef],
+    now: datetime,
 ) -> list[dict[str, Any]]:
-    """Batched enrich_known_title, one item per gather_all task — same
-    concurrent fan-out idiom finish_search() uses per pick. Unlike a chat
-    turn, this never short-circuits on empty watch_providers: a
+    """Cards for already-known ids — the watchlist, and one title's details
+    window. No model call. Each title is one TMDBClient.full_title() call,
+    kept in ``cache`` for TITLE_TTL; the services are applied fresh to every
+    request, so ticking one shows at once.
+
+    A list's new titles wait in the cache's queue, numbered in list order;
+    kept titles take no place. One title does not wait: it is the details
+    window (gateway/details.go's serveDetails sends one item), which must not
+    wait behind someone's long list, so it skips the queue and any queued
+    fetch of the same title. A one-title watchlist skips it too, harmlessly.
+    Unlike a queued fetch, that one is fetched inside the request, not as a
+    task of its own, so a cancelled request would keep nothing and the next
+    open would ask again. uvicorn, which serves agent/main.py, lets a handler
+    finish after its client hangs up.
+
+    Never short-circuits on empty watch_providers, unlike a chat turn: a
     saved title with no ticked services still needs "Not on your services"
-    to render as live truth, which is different information than "nothing
-    to search for." enrich_known_title never raises, so a single item's
-    TMDB trouble can't take the whole batch down through gather_all."""
+    to render as live truth.
+
+    Never raises for one title's trouble and never drops a row: a saved title
+    always appears, with a working remove action — stored data degrades
+    rather than fails (ARCHITECTURE.md's Failure rules). A failed or
+    vanished title is _UNAVAILABLE_PLACEHOLDER, with every key a resolved
+    card has, on purpose: gateway/chat.go's agentPick and
+    web/src/lib/chat-socket.ts's AgentPick declare genre_ids/genre_names/cast
+    as plain (non-nullable) arrays — a sparse dict missing those keys would
+    decode as Go nil slices and re-marshal as JSON null."""
     wanted = set(watch_providers)
-    return await gather_all(
-        *(
-            enrich_known_title(client, watch_region, wanted, i.media_type, i.tmdb_id)
-            for i in items
-        )
-    )
+    queue = len(items) > 1
+    keys: list[_TitleKey] = [(i.media_type, i.tmdb_id, watch_region) for i in items]
+    kept = [cache.peek(key, now) for key in keys]
+    places = list(itertools.accumulate(answer is None for answer in kept))
+
+    async def one(
+        ref: TitleRef, key: _TitleKey, answer: FullTitle | None, place: int
+    ) -> dict[str, Any]:
+        if answer is None:
+
+            def fetch() -> Awaitable[FullTitle | None]:
+                return _safe(
+                    client.full_title(
+                        media_type=ref.media_type,
+                        tmdb_id=ref.tmdb_id,
+                        watch_region=watch_region,
+                    ),
+                    tmdb_id=ref.tmdb_id,
+                    what="full_title",
+                )
+
+            if queue:
+                answer = await cache.queued(key, now, fetch, place=place)
+            else:
+                answer = await fetch()
+                cache.put(key, now, answer)
+        return _known_title_card(ref, answer, wanted)
+
+    return await gather_all(*map(one, items, keys, kept, places))
 
 
 class PageIntent(SearchArgs):
@@ -1488,9 +1677,9 @@ TASTE_TIMEOUT_SECONDS = 5.0
 
 # How many liked titles feed the rank call's taste hint. A real per-turn cost, not
 # just prompt length: title_with_details() deliberately does not cache (see
-# tmdb.py — a cached vote_average would be served as current), so each one is
-# a fresh TMDB call. They run concurrently, so the cost is roughly one extra
-# round trip before the rank call.
+# tmdb.py — a cached vote_average would be served as current), and the taste
+# lookup does not read TitleCache, so each one is a fresh TMDB call. They run
+# concurrently, so the cost is roughly one extra round trip before the rank call.
 MAX_TASTE_TITLES = 8
 
 # How long the relaxation ladder may keep widening. Same job as

@@ -5,6 +5,28 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.15.0 - 2026-12-28
+
+### Added
+
+- `TitleCache`: what `enrich_watchlist` fetched, kept for 6 hours per title and
+  region, and the queue a list's new titles wait in, about 25 TMDB calls a second.
+  Every list's first new title goes before any list's second, so a short list is
+  not held behind a long one. A failed call, or an answer whose streaming part
+  could not be read, is not kept.
+- `TMDBClient.full_title()`: a known id's title, runtime and cast, a show's
+  seasons and status, and where it streams in one region, from one call.
+- `seasons` and `status` on what `enrich_watchlist` returns: a show's number of
+  seasons and TMDB's status for it, null for a movie.
+
+### Changed
+
+- `enrich_watchlist` takes `cache` and `now`, and makes one TMDB call per title,
+  none for a title it kept. A list's calls are paced; a single title is not.
+- `TitlesRequest.watch_region` must be a two-letter country code.
+- `cast` is up to 5 names, from 3: on every pick, on what `enrich_watchlist`
+  returns, and from `TMDBClient.title_details()` and `title_with_details()`.
+
 ## 0.14.0 - 2026-12-28
 
 ### Changed

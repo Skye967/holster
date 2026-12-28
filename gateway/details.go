@@ -10,8 +10,8 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// Ten at once, then one a second, per caller. Sized on cost: a title is about
-// 2 TMDB calls, its details and where to watch it, on the one TMDB client
+// Ten at once, then one a second, per caller. Sized on cost: a title is one
+// TMDB call, none when the agent has kept its answer, on the one TMDB client
 // every chat turn shares, where TMDB allows about 40 a second. It does not
 // count toward guestTurnCap.
 var defaultDetailsRateLimit = rate.Every(time.Second)

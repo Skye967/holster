@@ -1092,6 +1092,7 @@ def test_all_is_the_public_api() -> None:
         "SearchArgs",
         "TMDBClient",
         "TMDBUnavailable",
+        "TitleCache",
         "TitleRef",
         "TitleVerdict",
         "TitlesRequest",

@@ -126,9 +126,8 @@ def test_watch_providers_survives_a_null_provider_list() -> None:
 def test_watch_providers_rejects_a_region_row_of_the_wrong_shape() -> None:
     """A malformed body must not collapse into "not on your services" — that
     is a confirmed absence read off something unreadable. TMDBError degrades
-    through catalog_tool's _safe to "availability unknown" instead, and keeps
-    enrich_known_title's "never raises" contract, which the watchlist batch
-    depends on."""
+    through catalog_tool's _safe to "availability unknown" instead, which
+    keeps one title's trouble from failing a whole list of picks."""
     fake = FakeTMDB()
     fake.ok("/movie/1/watch/providers", {"results": {"US": ["unexpected"]}})
 
@@ -524,7 +523,9 @@ def test_title_details_movie_returns_runtime_and_cast() -> None:
                     {"name": "Third Billed", "order": 2},
                     {"name": "Star", "order": 0},
                     {"name": "Second Billed", "order": 1},
-                    {"name": "Uncredited Extra", "order": 3},
+                    {"name": "Fifth Billed", "order": 4},
+                    {"name": "Fourth Billed", "order": 3},
+                    {"name": "Uncredited Extra", "order": 5},
                 ]
             },
         },
@@ -535,7 +536,13 @@ def test_title_details_movie_returns_runtime_and_cast() -> None:
     assert fake.params_for("/movie/101")["append_to_response"] == "credits"
     assert details == {
         "runtime_minutes": 128,
-        "cast": ["Star", "Second Billed", "Third Billed"],
+        "cast": [
+            "Star",
+            "Second Billed",
+            "Third Billed",
+            "Fourth Billed",
+            "Fifth Billed",
+        ],
     }
 
 

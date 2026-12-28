@@ -10,9 +10,10 @@ import asyncio
 import json
 import random
 import re
+import time
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, get_args
 from unittest.mock import AsyncMock
 
@@ -49,6 +50,7 @@ from holster_catalog.catalog_tool import (
     RelaxedConstraint,
     ResultsPageRequest,
     SearchArgs,
+    TitleCache,
     TitleRef,
     TitleVerdict,
     _empty_cause,
@@ -65,7 +67,6 @@ from holster_catalog.catalog_tool import (
     _with_target_count,
     _with_taste,
     discover_kwargs,
-    enrich_known_title,
     enrich_watchlist,
     find_candidates,
     finish_search,
@@ -96,6 +97,10 @@ from holster_catalog.tmdb import (
 
 def run[T](coro: Coroutine[Any, Any, T]) -> T:
     return asyncio.run(coro)
+
+
+# The time a TitleCache answer is kept from, where a test does not move it.
+NOW = datetime(2026, 12, 28, 12, tzinfo=UTC)
 
 
 # What the interpret call's one tool call carries: a search, or a lookup.
@@ -709,7 +714,7 @@ def test_rent_on_merges_rent_and_buy_without_repeating_a_store() -> None:
     """A store offering both is one store to the reader, and a buy-only store
     still counts — a new release is often buy-only for weeks."""
     fake_tmdb = FakeTMDB()
-    _queue_enrichment(
+    _queue_known_title(
         fake_tmdb,
         media_type="movie",
         tmdb_id=101,
@@ -720,7 +725,7 @@ def test_rent_on_merges_rent_and_buy_without_repeating_a_store() -> None:
         link=WATCH_LINK,
     )
 
-    pick = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    pick = _known(fake_tmdb)
 
     assert [p["provider_id"] for p in pick["rent_on"]] == [2, 10]
     assert pick["watch_link"] == WATCH_LINK
@@ -730,7 +735,7 @@ def test_rent_on_drops_a_nameless_store_before_the_cap() -> None:
     """The names are the card's link text, so a nameless store would spend a
     slot and leave the link labelled with a bare separator."""
     fake_tmdb = FakeTMDB()
-    _queue_enrichment(
+    _queue_known_title(
         fake_tmdb,
         media_type="movie",
         tmdb_id=101,
@@ -747,7 +752,7 @@ def test_rent_on_drops_a_nameless_store_before_the_cap() -> None:
         ],
     )
 
-    pick = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    pick = _known(fake_tmdb)
 
     assert [p["provider_name"] for p in pick["rent_on"]] == [
         "Apple TV",
@@ -758,7 +763,7 @@ def test_rent_on_drops_a_nameless_store_before_the_cap() -> None:
 
 def test_rent_on_is_capped() -> None:
     fake_tmdb = FakeTMDB()
-    _queue_enrichment(
+    _queue_known_title(
         fake_tmdb,
         media_type="movie",
         tmdb_id=101,
@@ -770,7 +775,7 @@ def test_rent_on_is_capped() -> None:
         ],
     )
 
-    pick = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    pick = _known(fake_tmdb)
 
     assert len(pick["rent_on"]) == catalog_tool.RENT_STORE_LIMIT
 
@@ -780,7 +785,7 @@ def test_rent_on_is_not_filtered_to_the_users_subscriptions() -> None:
     what the user subscribes to, and a store is where they would pay per
     title, so filtering would empty the line for every user."""
     fake_tmdb = FakeTMDB()
-    _queue_enrichment(
+    _queue_known_title(
         fake_tmdb,
         media_type="movie",
         tmdb_id=101,
@@ -789,27 +794,22 @@ def test_rent_on_is_not_filtered_to_the_users_subscriptions() -> None:
         rent=[APPLE_TV],
     )
 
-    pick = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    pick = _known(fake_tmdb)
 
     assert [p["provider_id"] for p in pick["rent_on"]] == [2]
 
 
-def test_rent_on_and_watch_link_are_none_when_the_check_failed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_rent_on_and_watch_link_are_none_when_the_check_failed() -> None:
     """None, not [] — "couldn't check" must never read as "nowhere to rent",
     the same distinction available_on already draws."""
-    monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
     fake_tmdb = FakeTMDB()
+    # No "watch/providers" part: the streaming half could not be read.
     fake_tmdb.ok(
         "/movie/101",
         {"id": 101, "release_date": "2020-01-01", "runtime": 90, "credits": {}},
     )
-    fake_tmdb.queue(
-        "/movie/101/watch/providers", *[httpx2.Response(503) for _ in range(3)]
-    )
 
-    pick = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    pick = _known(fake_tmdb)
 
     assert pick["available_on"] is None
     assert pick["rent_on"] is None
@@ -826,15 +826,15 @@ def test_unavailable_placeholder_reports_availability_as_unknown_not_absent() ->
 
 
 def test_unavailable_placeholder_carries_every_key_a_resolved_pick_has() -> None:
-    """enrich_known_title's contract: a degraded row and a resolved one have
+    """enrich_watchlist's contract: a degraded row and a resolved one have
     the same key set, or gateway/chat.go's agentPick decodes missing
     arrays as nil and re-marshals them as JSON null."""
     fake_tmdb = FakeTMDB()
-    _queue_enrichment(
+    _queue_known_title(
         fake_tmdb, media_type="movie", tmdb_id=101, title="Heat", flatrate=[NETFLIX]
     )
 
-    resolved = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    resolved = _known(fake_tmdb)
     degraded = {"tmdb_id": 101, "media_type": "movie", **_UNAVAILABLE_PLACEHOLDER}
 
     assert set(degraded) == set(resolved)
@@ -912,7 +912,7 @@ def test_search_enrichment_failure_for_one_title_degrades_not_fails(
     assert by_id[202]["runtime_minutes"] == 90
 
 
-def test_enrich_known_title_returns_full_row() -> None:
+def test_enrich_watchlist_returns_full_row_from_one_call() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok(
         "/movie/101",
@@ -926,26 +926,23 @@ def test_enrich_known_title_returns_full_row() -> None:
             "genres": [{"id": 80, "name": "Crime"}],
             "runtime": 128,
             "credits": {"cast": [{"name": "Star", "order": 0}]},
-        },
-    )
-    fake_tmdb.ok(
-        "/movie/101/watch/providers",
-        {
-            "results": {
-                "US": {
-                    "flatrate": [
-                        {
-                            "provider_id": 8,
-                            "provider_name": "Netflix",
-                            "logo_path": None,
-                        }
-                    ]
+            "watch/providers": {
+                "results": {
+                    "US": {
+                        "flatrate": [
+                            {
+                                "provider_id": 8,
+                                "provider_name": "Netflix",
+                                "logo_path": None,
+                            }
+                        ]
+                    }
                 }
-            }
+            },
         },
     )
 
-    pick = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    pick = _known(fake_tmdb)
 
     assert pick["tmdb_id"] == 101
     assert pick["title"] == "Fake Heist"
@@ -955,20 +952,59 @@ def test_enrich_known_title_returns_full_row() -> None:
     assert pick["available_on"] == [
         {"provider_id": 8, "provider_name": "Netflix", "logo_url": None}
     ]
+    assert pick["seasons"] is None
+    assert pick["status"] is None
     assert pick["unavailable"] is False
+    assert [r.url.path for r in fake_tmdb.requests] == ["/3/movie/101"]
+    assert fake_tmdb.params_for("/movie/101")["append_to_response"] == (
+        "credits,watch/providers"
+    )
 
 
-def test_enrich_known_title_degrades_to_unavailable_on_tmdb_failure(
+def test_enrich_watchlist_carries_a_shows_seasons_and_status() -> None:
+    fake_tmdb = FakeTMDB()
+    _queue_known_title(
+        fake_tmdb,
+        media_type="tv",
+        tmdb_id=303,
+        title="Fake Show",
+        flatrate=[],
+        extra={"number_of_seasons": 4, "status": "Returning Series"},
+    )
+
+    pick = _known(fake_tmdb, TitleRef(tmdb_id=303, media_type="tv"))
+
+    assert pick["seasons"] == 4
+    assert pick["status"] == "Returning Series"
+
+
+def test_enrich_watchlist_drops_an_unreadable_season_count_not_the_title() -> None:
+    fake_tmdb = FakeTMDB()
+    _queue_known_title(
+        fake_tmdb,
+        media_type="tv",
+        tmdb_id=303,
+        title="Fake Show",
+        flatrate=[NETFLIX],
+        extra={"number_of_seasons": "n/a", "status": "Ended"},
+    )
+
+    pick = _known(fake_tmdb, TitleRef(tmdb_id=303, media_type="tv"))
+
+    assert pick["unavailable"] is False
+    assert pick["title"] == "Fake Show"
+    assert pick["seasons"] is None
+    assert pick["status"] is None
+
+
+def test_enrich_watchlist_degrades_to_unavailable_on_tmdb_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
     fake_tmdb = FakeTMDB()
     fake_tmdb.queue("/movie/101", *[httpx2.Response(503) for _ in range(3)])
-    fake_tmdb.queue(
-        "/movie/101/watch/providers", *[httpx2.Response(503) for _ in range(3)]
-    )
 
-    pick = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    pick = _known(fake_tmdb)
 
     assert pick == {
         "tmdb_id": 101,
@@ -977,11 +1013,11 @@ def test_enrich_known_title_degrades_to_unavailable_on_tmdb_failure(
     }
 
 
-def test_enrich_known_title_gone_from_tmdb_is_also_unavailable() -> None:
+def test_enrich_watchlist_gone_from_tmdb_is_also_unavailable() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.queue("/movie/101", httpx2.Response(404, json={"success": False}))
 
-    pick = run(enrich_known_title(fake_tmdb.client(), "US", {8}, "movie", 101))
+    pick = _known(fake_tmdb)
 
     assert pick == {
         "tmdb_id": 101,
@@ -996,9 +1032,6 @@ def test_enrich_watchlist_one_items_failure_does_not_drop_siblings(
     monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
     fake_tmdb = FakeTMDB()
     fake_tmdb.queue("/movie/101", *[httpx2.Response(503) for _ in range(3)])
-    fake_tmdb.queue(
-        "/movie/101/watch/providers", *[httpx2.Response(503) for _ in range(3)]
-    )
     fake_tmdb.ok(
         "/movie/202",
         {"id": 202, "release_date": "2019-01-01", "runtime": 90, "credits": {}},
@@ -1007,12 +1040,14 @@ def test_enrich_watchlist_one_items_failure_does_not_drop_siblings(
     picks = run(
         enrich_watchlist(
             fake_tmdb.client(),
+            cache=TitleCache(),
             watch_region="US",
             watch_providers=[8],
             items=[
                 TitleRef(tmdb_id=101, media_type="movie"),
                 TitleRef(tmdb_id=202, media_type="movie"),
             ],
+            now=NOW,
         )
     )
 
@@ -1027,24 +1062,305 @@ def test_enrich_watchlist_does_not_short_circuit_on_empty_providers() -> None:
     # enriched — "Not on your services" is live truth here, not a reason to
     # skip the lookup.
     fake_tmdb = FakeTMDB()
-    fake_tmdb.ok(
-        "/movie/101",
-        {"id": 101, "release_date": "2020-01-01", "runtime": 100, "credits": {}},
-    )
-    fake_tmdb.ok("/movie/101/watch/providers", {"results": {}})
-
-    picks = run(
-        enrich_watchlist(
-            fake_tmdb.client(),
-            watch_region="US",
-            watch_providers=[],
-            items=[TitleRef(tmdb_id=101, media_type="movie")],
-        )
+    _queue_known_title(
+        fake_tmdb, media_type="movie", tmdb_id=101, title="Heat", flatrate=[NETFLIX]
     )
 
-    [pick] = picks
+    pick = _known(fake_tmdb, watch_providers=[])
+
     assert pick["unavailable"] is False
     assert pick["available_on"] == []
+
+
+# --- the watchlist's TitleCache and queue -------------------------------------
+
+
+def _movies(*ids: int) -> list[TitleRef]:
+    return [TitleRef(tmdb_id=i, media_type="movie") for i in ids]
+
+
+def _watchlist(
+    fake_tmdb: FakeTMDB,
+    cache: TitleCache,
+    items: list[TitleRef],
+    *,
+    now: datetime = NOW,
+    watch_providers: list[int] | None = None,
+    client: tmdb.TMDBClient | None = None,
+) -> Coroutine[Any, Any, list[dict[str, Any]]]:
+    return enrich_watchlist(
+        client or fake_tmdb.client(),
+        cache=cache,
+        watch_region="US",
+        watch_providers=[8] if watch_providers is None else watch_providers,
+        items=items,
+        now=now,
+    )
+
+
+def _queue_titles(fake_tmdb: FakeTMDB, *ids: int) -> None:
+    for i in ids:
+        _queue_known_title(
+            fake_tmdb,
+            media_type="movie",
+            tmdb_id=i,
+            title=f"Title {i}",
+            flatrate=[NETFLIX],
+        )
+
+
+def test_title_cache_makes_one_call_per_title_and_none_within_its_ttl() -> None:
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, 101, 202, 101, 202)
+    cache = TitleCache()
+    client = fake_tmdb.client()
+    items = _movies(101, 202)
+
+    first = run(_watchlist(fake_tmdb, cache, items, client=client))
+    assert len(fake_tmdb.requests) == 2
+    assert {r.url.path for r in fake_tmdb.requests} == {"/3/movie/101", "/3/movie/202"}
+
+    later = NOW + catalog_tool.TITLE_TTL - timedelta(seconds=1)
+    again = run(_watchlist(fake_tmdb, cache, items, now=later, client=client))
+    assert len(fake_tmdb.requests) == 2
+    assert again == first
+
+    expired = NOW + catalog_tool.TITLE_TTL
+    run(_watchlist(fake_tmdb, cache, items, now=expired, client=client))
+    assert len(fake_tmdb.requests) == 4
+
+
+def test_full_title_warms_the_runtime_and_cast_a_chat_pick_reads() -> None:
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, 101)
+    client = fake_tmdb.client()
+
+    run(_watchlist(fake_tmdb, TitleCache(), _movies(101), client=client))
+    details = run(client.title_details(media_type="movie", tmdb_id=101))
+
+    assert details is not None
+    assert fake_tmdb.count("/movie/101") == 1
+
+
+def test_title_cache_keeps_a_single_titles_answer_too() -> None:
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, 101)
+    cache = TitleCache()
+
+    run(_watchlist(fake_tmdb, cache, _movies(101)))
+    run(_watchlist(fake_tmdb, cache, _movies(101, 202)))
+
+    assert fake_tmdb.count("/movie/101") == 1
+
+
+def test_title_cache_asks_again_for_a_failed_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.queue("/movie/101", *[httpx2.Response(503) for _ in range(3)])
+    _queue_titles(fake_tmdb, 202, 101)
+    cache = TitleCache()
+
+    first = run(_watchlist(fake_tmdb, cache, _movies(101, 202)))
+    second = run(_watchlist(fake_tmdb, cache, _movies(101, 202)))
+
+    assert [p["unavailable"] for p in first] == [True, False]
+    assert [p["unavailable"] for p in second] == [False, False]
+    assert fake_tmdb.count("/movie/101") == 4
+    assert fake_tmdb.count("/movie/202") == 1
+
+
+def test_title_cache_asks_again_when_availability_was_unreadable() -> None:
+    """Kept, an unreadable streaming part would show "availability unknown"
+    for hours; it reads as unknown now, never as on none of the services."""
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok(
+        "/movie/101",
+        {
+            "id": 101,
+            "title": "Title 101",
+            "credits": {},
+            "watch/providers": {"results": 7},
+        },
+    )
+    _queue_titles(fake_tmdb, 101)
+    cache = TitleCache()
+
+    [first] = run(_watchlist(fake_tmdb, cache, _movies(101)))
+    [second] = run(_watchlist(fake_tmdb, cache, _movies(101)))
+
+    assert first["unavailable"] is False
+    assert first["available_on"] is None
+    assert second["available_on"] == [
+        {"provider_id": 8, "provider_name": "Netflix", "logo_url": None}
+    ]
+    assert fake_tmdb.count("/movie/101") == 2
+
+
+def test_title_cache_applies_changed_services_without_a_new_call() -> None:
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, 101)
+    cache = TitleCache()
+    client = fake_tmdb.client()
+
+    [on_it] = run(_watchlist(fake_tmdb, cache, _movies(101), client=client))
+    [off_it] = run(
+        _watchlist(fake_tmdb, cache, _movies(101), watch_providers=[9], client=client)
+    )
+
+    assert [p["provider_id"] for p in on_it["available_on"]] == [8]
+    assert off_it["available_on"] == []
+    assert fake_tmdb.count("/movie/101") == 1
+
+
+def test_title_cache_paces_a_lists_calls_to_its_rate() -> None:
+    """100 new titles, at a rate fast enough for a test. Each call's time is
+    measured from the first, so the bound is cumulative and an early timer
+    costs at most one clock tick."""
+    per_second = 1000
+    ids = list(range(1, 101))
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, *ids)
+    times: list[float] = []
+
+    def timed(request: httpx2.Request) -> httpx2.Response:
+        times.append(asyncio.get_running_loop().time())
+        return fake_tmdb._handler(request)
+
+    client = tmdb.TMDBClient("t", transport=httpx2.MockTransport(timed))
+    cache = TitleCache(per_second=per_second)
+
+    picks = run(_watchlist(fake_tmdb, cache, _movies(*ids), client=client))
+
+    assert len(picks) == len(times) == 100
+    tick = 0.002
+    for k, t in enumerate(times):
+        assert t - times[0] >= k / per_second - tick
+
+
+def test_title_cache_one_title_does_not_wait_behind_a_queued_list() -> None:
+    """The details window: a title outside the list, and one still waiting in
+    it, both answer while the list is queued. The queued one, reaching its
+    turn, finds the details window's answer kept and asks TMDB nothing."""
+    ids = list(range(1, 101))
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, *ids, 999)
+    cache = TitleCache(per_second=200)
+
+    async def scenario() -> None:
+        client = fake_tmdb.client()
+        batch = asyncio.create_task(
+            _watchlist(fake_tmdb, cache, _movies(*ids), client=client)
+        )
+        await asyncio.sleep(0.02)
+        [outside] = await _watchlist(fake_tmdb, cache, _movies(999), client=client)
+        [queued] = await _watchlist(fake_tmdb, cache, _movies(100), client=client)
+        assert not batch.done()
+        assert outside["unavailable"] is False
+        assert queued["unavailable"] is False
+        picks = await batch
+        assert picks[-1] == queued
+
+    run(scenario())
+
+    assert fake_tmdb.count("/movie/100") == 1
+
+
+def test_title_cache_a_short_list_is_not_held_behind_a_long_one() -> None:
+    """One queue at one rate, but every list's first new title goes before
+    any list's second, even when it shares a title the long one is still
+    waiting on."""
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, *range(1, 101), 901, 903)
+    cache = TitleCache(per_second=200)
+
+    async def scenario() -> None:
+        client = fake_tmdb.client()
+        loop = asyncio.get_running_loop()
+        long = asyncio.create_task(
+            _watchlist(fake_tmdb, cache, _movies(*range(1, 101)), client=client)
+        )
+        await asyncio.sleep(0.02)
+        started = loop.time()
+        short = await _watchlist(
+            fake_tmdb, cache, _movies(901, 100, 903), client=client
+        )
+        assert not long.done()
+        # Three turns, not the long list's remaining ninety-odd.
+        assert loop.time() - started < 10 / 200
+        assert [p["unavailable"] for p in short] == [False] * 3
+        await long
+
+    run(scenario())
+
+    assert fake_tmdb.count("/movie/100") == 1
+
+
+def test_title_cache_does_not_send_two_at_once_after_a_stall() -> None:
+    """A blocked loop makes one release late; the next still waits about an
+    interval rather than going straight after it. Only that gap is bounded:
+    the running total rightly shortens the gaps that follow a late wake."""
+    per_second = 200
+    ids = list(range(1, 11))
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, *ids)
+    times: list[float] = []
+
+    def timed(request: httpx2.Request) -> httpx2.Response:
+        times.append(asyncio.get_running_loop().time())
+        if len(times) == 3:
+            time.sleep(5 / per_second)  # blocks the loop, as a stall does
+        return fake_tmdb._handler(request)
+
+    client = tmdb.TMDBClient("t", transport=httpx2.MockTransport(timed))
+    cache = TitleCache(per_second=per_second)
+
+    run(_watchlist(fake_tmdb, cache, _movies(*ids), client=client))
+
+    assert times[4] - times[3] >= 0.5 / per_second
+
+
+def test_title_cache_keeps_fetching_after_the_caller_gives_up() -> None:
+    """The gateway stops waiting at watchlistTimeout; the queue goes on, and
+    a later visit finds every answer kept."""
+    ids = list(range(1, 11))
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, *ids)
+    cache = TitleCache(per_second=200)
+
+    async def scenario() -> None:
+        client = fake_tmdb.client()
+        visit = asyncio.create_task(
+            _watchlist(fake_tmdb, cache, _movies(*ids), client=client)
+        )
+        await asyncio.sleep(0.01)
+        visit.cancel()
+        await asyncio.sleep(0.2)
+        later = await _watchlist(fake_tmdb, cache, _movies(*ids), client=client)
+        assert [p["unavailable"] for p in later] == [False] * len(ids)
+
+    run(scenario())
+
+    assert len(fake_tmdb.requests) == len(ids)
+
+
+def test_title_cache_a_retry_joins_the_queued_fetches() -> None:
+    ids = list(range(1, 6))
+    fake_tmdb = FakeTMDB()
+    _queue_titles(fake_tmdb, *ids)
+    cache = TitleCache(per_second=200)
+
+    async def scenario() -> None:
+        client = fake_tmdb.client()
+        await asyncio.gather(
+            _watchlist(fake_tmdb, cache, _movies(*ids), client=client),
+            _watchlist(fake_tmdb, cache, _movies(*ids), client=client),
+        )
+
+    run(scenario())
+
+    assert [fake_tmdb.count(f"/movie/{i}") for i in ids] == [1] * len(ids)
 
 
 # --- verdicts: exclusion and taste ------------------------------------------
@@ -1532,26 +1848,16 @@ def test_search_with_no_verdicts_sends_rank_the_bare_message() -> None:
 def test_enrich_watchlist_degrades_on_an_unusable_tmdb_body() -> None:
     """Degrade rather than fail wherever there is stored data
     (ARCHITECTURE.md's Failure rules), at the endpoint that owes it. A 2xx
-    carrying an error envelope is truthy, so
-    title_with_details' empty-body check misses it and _trim_title_from_full
-    would KeyError - which escapes _safe (TMDBError only), escapes
-    enrich_known_title's plain gather, and 500s POST /titles, losing the whole
-    watchlist page rather than one row."""
+    carrying an error envelope is truthy; full_title's "id" check reads it as
+    no page, so the row shows as unavailable rather than as a title with no
+    name."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/movie/101", {"success": False, "status_code": 34})
-    fake_tmdb.ok("/movie/101/watch/providers", {"results": {}})
 
-    picks = run(
-        enrich_watchlist(
-            fake_tmdb.client(),
-            watch_region="US",
-            watch_providers=[8],
-            items=[TitleRef(tmdb_id=101, media_type="movie")],
-        )
-    )
+    pick = _known(fake_tmdb)
 
-    assert [p["tmdb_id"] for p in picks] == [101]
-    assert picks[0]["unavailable"] is True
+    assert pick["tmdb_id"] == 101
+    assert pick["unavailable"] is True
 
 
 # --- Named-title lookup ------------------------------------------------------
@@ -1680,6 +1986,84 @@ def _queue_title_lookup(fake_tmdb: FakeTMDB, *rows: dict[str, Any]) -> None:
     fake_tmdb.ok("/search/multi", {"results": list(rows)})
 
 
+def _title_body(tmdb_id: int, title: str) -> dict[str, Any]:
+    """A details page with no cast, for either media type."""
+    return {
+        "id": tmdb_id,
+        "title": title,
+        "name": title,
+        "release_date": "1995-01-01",
+        "first_air_date": "1995-01-01",
+        "overview": "",
+        "vote_average": 7.0,
+        "vote_count": 500,
+        "genres": [],
+        "runtime": 170,
+        "credits": {"cast": []},
+    }
+
+
+def _region_row(
+    flatrate: list[dict[str, Any]],
+    rent: list[dict[str, Any]] | None,
+    buy: list[dict[str, Any]] | None,
+    link: str | None,
+) -> dict[str, Any]:
+    """A watch-providers body with one US row."""
+    return {
+        "results": {
+            "US": {
+                "flatrate": flatrate,
+                "rent": rent or [],
+                "buy": buy or [],
+                "link": link,
+            }
+        }
+    }
+
+
+def _queue_known_title(
+    fake_tmdb: FakeTMDB,
+    *,
+    media_type: str,
+    tmdb_id: int,
+    title: str,
+    flatrate: list[dict[str, Any]],
+    rent: list[dict[str, Any]] | None = None,
+    buy: list[dict[str, Any]] | None = None,
+    link: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> None:
+    """_queue_enrichment's two answers as the one full_title() reads: the
+    details body with the region's streaming part appended."""
+    fake_tmdb.ok(
+        f"/{media_type}/{tmdb_id}",
+        {
+            **_title_body(tmdb_id, title),
+            "watch/providers": _region_row(flatrate, rent, buy, link),
+            **(extra or {}),
+        },
+    )
+
+
+def _known(
+    fake_tmdb: FakeTMDB,
+    ref: TitleRef | None = None,
+    *,
+    watch_providers: list[int] | None = None,
+) -> dict[str, Any]:
+    """One title through enrich_watchlist, as the details window asks."""
+    [pick] = run(
+        _watchlist(
+            fake_tmdb,
+            TitleCache(),
+            [ref or TitleRef(tmdb_id=101, media_type="movie")],
+            watch_providers=watch_providers,
+        )
+    )
+    return pick
+
+
 def _queue_enrichment(
     fake_tmdb: FakeTMDB,
     *,
@@ -1691,34 +2075,10 @@ def _queue_enrichment(
     buy: list[dict[str, Any]] | None = None,
     link: str | None = None,
 ) -> None:
-    fake_tmdb.ok(
-        f"/{media_type}/{tmdb_id}",
-        {
-            "id": tmdb_id,
-            "title": title,
-            "name": title,
-            "release_date": "1995-01-01",
-            "first_air_date": "1995-01-01",
-            "overview": "",
-            "vote_average": 7.0,
-            "vote_count": 500,
-            "genres": [],
-            "runtime": 170,
-            "credits": {"cast": []},
-        },
-    )
+    fake_tmdb.ok(f"/{media_type}/{tmdb_id}", _title_body(tmdb_id, title))
     fake_tmdb.ok(
         f"/{media_type}/{tmdb_id}/watch/providers",
-        {
-            "results": {
-                "US": {
-                    "flatrate": flatrate,
-                    "rent": rent or [],
-                    "buy": buy or [],
-                    "link": link,
-                }
-            }
-        },
+        _region_row(flatrate, rent, buy, link),
     )
 
 
@@ -1940,7 +2300,7 @@ def test_title_lookup_keeps_the_real_title_when_enrichment_degrades(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The Title is already in hand from the search, so a failed details call
-    # costs runtime and cast — never the name. enrich_known_title's
+    # costs runtime and cast — never the name. The watchlist's
     # _UNAVAILABLE_PLACEHOLDER would blank the card instead, and both
     # agentPick.Unavailable and AgentPick.unavailable document that shape as
     # absent on every /chat pick.

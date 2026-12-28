@@ -393,14 +393,30 @@ class WatchAvailability(TypedDict):
     buy: list[Provider]
 
 
-# Top-billed cast shown on a title card — "two or three," capped
-# here rather than left to the caller.
-CAST_LIMIT = 3
+# Top-billed cast a title carries, capped here rather than left to the caller.
+# A card may show fewer: the chat card cuts to three itself
+# (web/src/components/chat/title-card.tsx).
+CAST_LIMIT = 5
 
 
 class TitleDetails(TypedDict):
     runtime_minutes: int | None
     cast: list[str]  # top CAST_LIMIT billed names, in billing order
+
+
+class FullTitle(TypedDict):
+    """Everything full_title() reads from one call. seasons and status are a
+    show's (TMDB's number_of_seasons and status), None for a movie. They sit
+    here rather than in TitleDetails because title_details() keeps those for
+    the process's life on the grounds that they never change, and a show's
+    season count and status do. availability is None when the streaming part
+    of the answer could not be read: "unknown", never "on nothing"."""
+
+    title: Title
+    details: TitleDetails
+    seasons: int | None
+    status: str | None
+    availability: WatchAvailability | None
 
 
 _REGION_RE = re.compile(r"^[A-Z]{2}$")
@@ -438,6 +454,13 @@ def _validate_region(region: str) -> None:
         )
 
 
+def _checked_region(region: str) -> str:
+    """_validate_region for a pydantic AfterValidator, which needs the value
+    back."""
+    _validate_region(region)
+    return region
+
+
 def _validate_page(page: int) -> None:
     if not 1 <= page <= LAST_PAGE:
         raise ValueError(f"page must be between 1 and {LAST_PAGE}, got {page}")
@@ -460,7 +483,7 @@ def _unusable(what: str, exc: Exception) -> NoReturn:
     """A malformed TMDB body is a TMDBError, not a silent bug here — see
     _safe's docstring for why that, and not TMDBUnavailable, is the class
     that keeps this loud (logger.exception) rather than quietly downgraded
-    as a transient, retry-later case. Shared so the five parsers below
+    as a transient, retry-later case. Shared so the parsers below
     don't each restate the reasoning; only the noun changes per call site."""
     raise TMDBError(f"TMDB returned an unusable {what}") from exc
 
@@ -509,9 +532,10 @@ def _trim_title_from_full(raw: dict[str, Any], media_type: MediaType) -> Title:
 
 def _trim_details(raw: dict[str, Any], media_type: MediaType) -> TitleDetails:
     """Never reads "id" itself, so it cannot tell an error envelope from a
-    real page on its own — both callers already gate on "id" being present
-    (title_details() explicitly; title_with_details() by calling
-    _trim_title_from_full on the same raw dict first) before reaching here."""
+    real page on its own — every caller already gates on "id" being present
+    (title_details() and full_title() explicitly; title_with_details() by
+    calling _trim_title_from_full on the same raw dict first) before reaching
+    here."""
     try:
         if media_type == "movie":
             runtime = raw.get("runtime")
@@ -540,6 +564,60 @@ def _trim_details(raw: dict[str, Any], media_type: MediaType) -> TitleDetails:
         )
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         _unusable("title page's runtime/cast", exc)
+
+
+def _trim_show(
+    raw: dict[str, Any], media_type: MediaType
+) -> tuple[int | None, str | None]:
+    """A show's season count and status; (None, None) for a movie."""
+    if media_type == "movie":
+        return None, None
+    try:
+        seasons = raw.get("number_of_seasons")
+        status = raw.get("status")
+        return (
+            int(seasons) if seasons is not None else None,
+            str(status) if status else None,
+        )
+    except (TypeError, ValueError) as exc:
+        _unusable("show's seasons/status", exc)
+
+
+def _trim_availability(raw: dict[str, Any], watch_region: str) -> WatchAvailability:
+    """One region's row of a watch-providers body: the /watch/providers
+    endpoint's, or the part full_title() appends to the details call.
+
+    Absent is not malformed: no results, no row for this region, or a null
+    list all mean "nothing here" and yield empty arrays, which the card reads
+    as "not on your services". A row that is present but the wrong shape is a
+    different thing and must not collapse into that answer, so it raises
+    through _unusable and reaches the card as "availability unknown" instead.
+    Without this, the AttributeError would escape catalog_tool's _safe, which
+    catches only TMDBError, and take a whole list of picks down rather than
+    one row."""
+    try:
+        region = (raw.get("results") or {}).get(watch_region) or {}
+        link = region.get("link")
+        return WatchAvailability(
+            # Every other URL this module hands out is built here from
+            # IMAGE_BASE (see _image_url); this one arrives whole in a
+            # response body and ends up as an href. Scheme only, and
+            # case-insensitively, RFC 3986 schemes being case-insensitive:
+            # checking the host would be a policy about TMDB's own body
+            # rather than a check that this is a web address at all.
+            # Anything else degrades to None, which callers render as text.
+            link=link
+            if isinstance(link, str) and link.lower().startswith("https://")
+            else None,
+            # `or []`, not a get() default: a key present with a null value
+            # returns None and the default never fires. Same idiom as the
+            # results lookup above and as _trim_title/_trim_details.
+            flatrate=[_trim_provider(p) for p in region.get("flatrate") or []],
+            rent=[_trim_provider(p) for p in region.get("rent") or []],
+            buy=[_trim_provider(p) for p in region.get("buy") or []],
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        _unusable("watch-provider body", exc)
 
 
 def _trim_provider(raw: dict[str, Any]) -> Provider:
@@ -1104,9 +1182,9 @@ class TMDBClient:
         one HTTP request for both, not two. Unlike title_details(), always
         hits the network: title/year/vote_average/overview are live TMDB
         fields, not immutable metadata like runtime/cast, so caching them
-        here would serve a stale rating as current -- the same class of bug
-        "re-check availability at read time" exists to
-        prevent, just applied to a rating instead of a service list. The
+        here would serve a stale rating as current to the taste lookup.
+        catalog_tool.py's TitleCache accepts that for /titles, for its
+        TITLE_TTL; this method keeps no rating. The
         runtime/cast half is still written into title_details()'s own
         cache, so a later title_details() call for this id is a cache hit,
         same as if discover() had produced this title first.
@@ -1144,38 +1222,63 @@ class TMDBClient:
         data = await self._get(
             f"/{media_type}/{int(tmdb_id)}/watch/providers", {}, allow_404=True
         )
-        # Absent is not malformed: no results, no row for this region, or a
-        # null list all mean "nothing here" and yield empty arrays, which the
-        # card reads as "not on your services". A row that is present but the
-        # wrong shape is a different thing and must not collapse into that
-        # answer, so it raises through _unusable and reaches the card as
-        # "availability unknown" instead. Without this, the AttributeError
-        # would escape catalog_tool's _safe, which catches only TMDBError, and
-        # break enrich_known_title's "never raises" contract — taking the
-        # whole watchlist down rather than one row.
+        return _trim_availability(data, watch_region)
+
+    async def full_title(
+        self, *, media_type: MediaType, tmdb_id: int, watch_region: str
+    ) -> FullTitle | None:
+        """A known id's title, runtime and cast, show facts and where it
+        streams in one country, from one call:
+        append_to_response=credits,watch/providers. The appended part carries
+        every country; only watch_region's row is kept.
+
+        The answer as a whole is not cached here: catalog_tool.py's
+        TitleCache keeps it, for a time limit. The runtime/cast half is
+        written into title_details()'s own cache, as title_with_details()
+        does.
+
+        Returns None when TMDB has no page for this id. Raises
+        TMDBError/TMDBUnavailable on request failure, like every other method
+        here. Two parts degrade in place, logged, because raising would lose
+        the title along with them, and a saved title still has to show: a
+        missing or unreadable "watch/providers" part comes back as None
+        availability, and an unreadable season count or status as None."""
+        _validate_media_type(media_type)
+        _validate_region(watch_region)
+        data = await self._get(
+            f"/{media_type}/{int(tmdb_id)}",
+            {"language": LANGUAGE, "append_to_response": "credits,watch/providers"},
+            allow_404=True,
+        )
+        # "id" as well as truthiness: a 2xx error envelope is a non-empty dict.
+        if not data or "id" not in data:
+            return None
+        title = _trim_title_from_full(data, media_type)
+        details = _trim_details(data, media_type)
+        _remember(
+            self._title_details, (media_type, int(tmdb_id)), details, CACHE_MAX_ENTRIES
+        )
         try:
-            region = (data.get("results") or {}).get(watch_region) or {}
-            link = region.get("link")
-            return WatchAvailability(
-                # Every other URL this module hands out is built here from
-                # IMAGE_BASE (see _image_url); this one arrives whole in a
-                # response body and ends up as an href. Scheme only, and
-                # case-insensitively, RFC 3986 schemes being case-insensitive:
-                # checking the host would be a policy about TMDB's own body
-                # rather than a check that this is a web address at all.
-                # Anything else degrades to None, which callers render as text.
-                link=link
-                if isinstance(link, str) and link.lower().startswith("https://")
-                else None,
-                # `or []`, not a get() default: a key present with a null value
-                # returns None and the default never fires. Same idiom as the
-                # results lookup above and as _trim_title/_trim_details.
-                flatrate=[_trim_provider(p) for p in region.get("flatrate") or []],
-                rent=[_trim_provider(p) for p in region.get("rent") or []],
-                buy=[_trim_provider(p) for p in region.get("buy") or []],
-            )
-        except (KeyError, TypeError, ValueError, AttributeError) as exc:
-            _unusable("watch-provider body", exc)
+            seasons, status = _trim_show(data, media_type)
+        except TMDBError:
+            logger.exception("tmdb show facts unreadable for %s", int(tmdb_id))
+            seasons = status = None
+        providers = data.get("watch/providers")
+        availability: WatchAvailability | None = None
+        if isinstance(providers, dict):
+            try:
+                availability = _trim_availability(providers, watch_region)
+            except TMDBError:
+                logger.exception("tmdb availability unreadable for %s", int(tmdb_id))
+        else:
+            logger.warning("tmdb availability missing for %s", int(tmdb_id))
+        return FullTitle(
+            title=title,
+            details=details,
+            seasons=seasons,
+            status=status,
+            availability=availability,
+        )
 
     async def watch_provider_list(self, *, watch_region: str) -> list[RegionProvider]:
         """Every provider available in one country, across movies and TV,

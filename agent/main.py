@@ -37,6 +37,7 @@ from holster_catalog import (
     RowEntry,
     RowPage,
     RowPageRequest,
+    TitleCache,
     TitlesRequest,
     TMDBClient,
     build_turn,
@@ -167,6 +168,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _require_env("GOOGLE_API_KEY")
     app.state.tmdb_client = TMDBClient(_require_env("TMDB_API_KEY"))
     app.state.row_cache = RowCache()
+    app.state.title_cache = TitleCache()
     # `or`, not getenv's own default: docker-compose's ${GOOGLE_MODEL}
     # substitutes an empty string when unset in .env, not an absent key, so
     # getenv's default would never fire under compose.
@@ -197,16 +199,20 @@ asgi_app = CorrelationIdMiddleware(app)
 
 
 # Plain functions, not a class: request.app.state is the one instance-per-process
-# TMDBClient, the RowCache and the graph built in lifespan() above. Depends()
-# (rather than reading request.app.state directly in the route) is what lets
-# tests swap in fakes via app.dependency_overrides, the same seam TMDBClient's
-# transport= and the graph's Composer callable already use.
+# TMDBClient, the RowCache, the TitleCache and the graph built in lifespan()
+# above. Depends() (rather than reading request.app.state directly in the route)
+# is what lets tests swap in fakes via app.dependency_overrides, the same seam
+# TMDBClient's transport= and the graph's Composer callable already use.
 def get_tmdb_client(request: Request) -> TMDBClient:
     return cast(TMDBClient, request.app.state.tmdb_client)
 
 
 def get_row_cache(request: Request) -> RowCache:
     return cast(RowCache, request.app.state.row_cache)
+
+
+def get_title_cache(request: Request) -> TitleCache:
+    return cast(TitleCache, request.app.state.title_cache)
 
 
 def get_agent(request: Request) -> CatalogGraph:
@@ -259,19 +265,24 @@ async def providers(
 
 @app.post("/titles")
 async def titles(
-    req: TitlesRequest, tmdb_client: TMDBClient = Depends(get_tmdb_client)
+    req: TitlesRequest,
+    tmdb_client: TMDBClient = Depends(get_tmdb_client),
+    title_cache: TitleCache = Depends(get_title_cache),
 ) -> list[dict[str, Any]]:
     """Batched enrichment for already-known tmdb_ids — the watchlist's read
     path, and one title's details for the browse page. No LLM call: the ids
-    are already known, so there's nothing to interpret or rank, only TMDB
-    lookups re-run fresh on every call. Internal only, like /chat and
-    /providers.
+    are already known, so there's nothing to interpret or rank. A title in
+    the TitleCache makes no TMDB call; the rest make one each, a list's at a
+    paced rate that can outlast the gateway's wait. Internal only, like /chat
+    and /providers.
     """
     return await enrich_watchlist(
         tmdb_client,
+        cache=title_cache,
         watch_region=req.watch_region,
         watch_providers=req.watch_providers,
         items=req.items,
+        now=datetime.now(UTC),
     )
 
 
@@ -350,5 +361,7 @@ if __name__ == "__main__":
     import uvicorn
 
     # One worker, so one RowCache. A second would keep its own, fetch again rows
-    # the first already holds, and could show other cards for the same row.
+    # the first already holds, and could show other cards for the same row. The
+    # same holds for the TitleCache, and a second worker would also run a
+    # second queue, doubling the watchlist's rate against TMDB.
     uvicorn.run(asgi_app, host="0.0.0.0", port=8000, log_config=logging_config())

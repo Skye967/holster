@@ -243,6 +243,23 @@ it; any other page is fetched and not kept. The cache lives in the agent's proce
 which runs one worker (`agent/main.py`'s `uvicorn.run`); a second worker would keep a
 cache of its own.
 
+**The title cache.** `POST /titles`, which the watchlist and a title's details both call,
+asks TMDB once per title (`TMDBClient.full_title()`: details, cast and where it streams
+in one call). `TitleCache` keeps that answer for `TITLE_TTL`, 6 hours, keyed on media
+type, id and region, and shared by every caller. The caller's services are applied after
+the cache, so ticking one shows at once; where a title streams, and its rating, can be up
+to 6 hours old. A failed call, or an answer whose streaming part could not be read, is
+not kept, so the next visit asks again. Until then a failed title shows as one that could
+not be loaded and an unreadable streaming part as "availability unknown"; neither reads
+as on none of the caller's services. A list's new titles wait in one queue for every
+caller, sent at `WATCHLIST_CALLS_PER_SECOND` (about 25 a second). Every list's first new
+title goes before any list's second, so a short list is not held behind a long one, even
+when it shares a title the long one is still waiting on. Chat and Browse's other calls do
+not wait in it, and neither does a request for one title, the details window. Queued
+fetches run on after the gateway gives up at `watchlistTimeout`, and a visit that repeats
+one joins it. Like the row cache it lives in the one worker's process; a second worker would
+keep its own and run a second queue.
+
 **Routes at each layer.**
 
 | Web function (`web/src/lib/rows.ts`) | Gateway, account | Gateway, guest | Agent |
@@ -264,7 +281,7 @@ agent's to say.
 the Clerk user id or `guestIP`, separate from each other and from the results page's,
 and neither counts toward a guest's turn cap. They are sized on TMDB cost: a shuffled row
 the agent has not cached is up to 5 calls, "Today's pick" up to 15 and a title's details
-about 2, on one TMDB client every chat turn shares, where TMDB allows about 40 a second
+one, on one TMDB client every chat turn shares, where TMDB allows about 40 a second
 for all of Holster. The rows burst is one visit, the list and its rows. The refill of one
 a second is the bound that matters: the row cache is keyed on services, which a guest
 chooses, so a caller changing them on every request misses the cache every time, and
