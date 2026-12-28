@@ -1,3 +1,5 @@
+import { Ban, Eye, ThumbsDown, ThumbsUp } from "lucide-react"
+
 import {
   GATEWAY_CALL_TIMEOUT_MS,
   gatewayFetch,
@@ -9,6 +11,23 @@ import {
 // JSON tags exactly.
 export type Verdict =
   "liked" | "disliked" | "seen" | "not_interested" | "want_to_watch"
+
+// The four judgments, set from title-card.tsx's judgment control and pictured
+// on the landing page — want_to_watch is deliberately not one of these, since
+// it has its own always-visible bookmark control. Order matches
+// title_verdicts' check constraint
+// (supabase/migrations/20260903002450_verdicts.sql). Here rather than in
+// title-card.tsx so the landing page can show them without loading the card.
+export const JUDGMENTS: {
+  value: Verdict
+  label: string
+  icon: typeof ThumbsUp
+}[] = [
+  { value: "liked", label: "Liked", icon: ThumbsUp },
+  { value: "disliked", label: "Disliked", icon: ThumbsDown },
+  { value: "seen", label: "Seen", icon: Eye },
+  { value: "not_interested", label: "Not interested", icon: Ban },
+]
 
 export interface VerdictEntry {
   tmdb_id: number

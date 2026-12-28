@@ -3,9 +3,13 @@ import { describe, expect, test } from "bun:test"
 import {
   MAX_GUEST_PROVIDERS,
   MAX_PROVIDER_ID,
+  SERVICES_PARAM,
+  carriedChanges,
   isValidProviderId,
+  onboardingHref,
   parseGuestProviders,
   safeNext,
+  signUpHref,
 } from "./guest"
 
 const base = new URL("https://holster.example/signed-in")
@@ -70,5 +74,39 @@ describe("isValidProviderId", () => {
     for (const bad of [0, -1, 1.5, NaN, Infinity, 1e21, MAX_PROVIDER_ID + 1]) {
       expect(isValidProviderId(bad)).toBe(false)
     }
+  })
+})
+
+describe("the landing page's picks in the link", () => {
+  // As streaming-picker.tsx reads them.
+  const read = (href: string) =>
+    parseGuestProviders(
+      new URL(href, base).searchParams.get(SERVICES_PARAM) ?? undefined,
+    )
+
+  test("go to /onboarding and are read back", () => {
+    expect(onboardingHref([])).toBe("/onboarding")
+    expect(read(onboardingHref([8, 15]))).toEqual([8, 15])
+    expect(read(`/onboarding?${SERVICES_PARAM}=8,abc,-1,15,8`)).toEqual([8, 15])
+  })
+
+  test("survive sign-up through /signed-in", () => {
+    const signUp = new URL(signUpHref(onboardingHref([8, 15])), base)
+    expect(signUp.pathname).toBe("/sign-up")
+    const landing = new URL(signUp.searchParams.get("redirect_url")!, base)
+    expect(landing.pathname).toBe("/signed-in")
+    expect(read(safeNext(landing.searchParams.get("next"), base))).toEqual([
+      8, 15,
+    ])
+  })
+
+  test("only add services the catalog lists and that aren't saved", () => {
+    const catalog = [
+      { provider_id: 8, subscribed: false },
+      { provider_id: 15, subscribed: true },
+      { provider_id: 9, subscribed: false },
+    ]
+    expect([...carriedChanges(catalog, [8, 15, 4242])]).toEqual([8])
+    expect(carriedChanges(catalog, []).size).toBe(0)
   })
 })

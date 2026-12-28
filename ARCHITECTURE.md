@@ -115,6 +115,7 @@ a write would hit a permission error.
 product without an account; everything user-scoped is a sign-in prompt rather than a
 wall. Signing out lands on the landing page, signed out, not on onboarding. No services
 are ticked for a guest at that point, so the page offers to continue as a guest or sign up.
+The services picked on it travel to `/onboarding` in the link and are saved only there.
 
 A guest's chat history dies with the socket and a reload starts over. Signing in carries
 the provider picks and **not** the guest thread, which is why the prompt says "save
