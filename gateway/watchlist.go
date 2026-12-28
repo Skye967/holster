@@ -82,8 +82,8 @@ type agentTitlesCaller func(ctx context.Context, req agentTitlesRequest) ([]agen
 
 // newAgentTitlesCaller is callAgentJSON (results.go) for POST /titles, decoded
 // straight into []agentPick: /titles' response is the same enriched-pick shape
-// /chat's "results" event already carries, just with blurb "" and each row
-// possibly degraded (agentPick.Unavailable).
+// /chat's "results" event already carries, with each row possibly degraded
+// (agentPick.Unavailable).
 func newAgentTitlesCaller(client *http.Client, baseURL string) agentTitlesCaller {
 	return func(ctx context.Context, req agentTitlesRequest) ([]agentPick, error) {
 		return callAgentJSON[[]agentPick](ctx, client, http.MethodPost, baseURL+"/titles", req)

@@ -70,7 +70,7 @@ never where, and what comes back is a real TMDB row.
 
 **Within a turn**, nothing read after the user's message can pick an action. The turn is a
 LangGraph graph with no cycle and at most two model calls, and only the first is offered
-tools. A manipulated overview can sway the ranking, win a bad blurb or make the turn fail,
+tools. A manipulated overview can sway the ranking or make the turn fail,
 but a card's title, year and availability always come from TMDB.
 
 **Across turns**, history (earlier messages, replies and titles shown) reaches the

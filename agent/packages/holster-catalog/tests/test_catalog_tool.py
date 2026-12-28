@@ -216,8 +216,8 @@ def test_rank_drops_ids_outside_candidates() -> None:
     candidates = [_title(1), _title(2)]
     result = RankResult(
         picks=[
-            RankedPick(tmdb_id=1, blurb="fits"),
-            RankedPick(tmdb_id=999, blurb="hallucinated"),
+            RankedPick(tmdb_id=1),
+            RankedPick(tmdb_id=999),
         ]
     )
 
@@ -231,10 +231,10 @@ def test_rank_dedupes_but_does_not_size_the_list() -> None:
     candidates = [_title(1), _title(2), _title(3)]
     result = RankResult(
         picks=[
-            RankedPick(tmdb_id=1, blurb="a"),
-            RankedPick(tmdb_id=1, blurb="dup"),
-            RankedPick(tmdb_id=2, blurb="b"),
-            RankedPick(tmdb_id=3, blurb="c"),
+            RankedPick(tmdb_id=1),
+            RankedPick(tmdb_id=1),
+            RankedPick(tmdb_id=2),
+            RankedPick(tmdb_id=3),
         ]
     )
 
@@ -270,32 +270,6 @@ def test_search_uses_callers_region_and_providers_never_the_models() -> None:
     # only, and that must still hold once a request has gone through the full
     # interpret -> discover() -> rank path, not just discover() in isolation.
     assert params["with_watch_monetization_types"] == "flatrate"
-
-
-def test_search_joins_blurb_with_the_real_title_not_model_metadata() -> None:
-    fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
-
-    async def fake_rank(message: str, candidates: list[Title]) -> RankResult:
-        [only] = candidates
-        return RankResult(
-            picks=[RankedPick(tmdb_id=only["tmdb_id"], blurb="great fit")]
-        )
-
-    result = run(
-        search_turn(
-            "mood",
-            client=fake_tmdb.client(),
-            watch_region="US",
-            watch_providers=[8],
-            interpret_model=ok_interpret,
-            rank_model=fake_rank,
-        )
-    )
-
-    [pick] = result.picks
-    assert pick["title"] == "Fake Heist"
-    assert pick["blurb"] == "great fit"
 
 
 def test_search_lets_a_bad_watch_region_propagate_as_a_plain_value_error() -> None:
@@ -385,7 +359,7 @@ def test_search_treats_a_malformed_discover_row_as_a_bug_not_an_outage() -> None
 
 
 async def _rank_first(message: str, candidates: list[Title]) -> RankResult:
-    return RankResult(picks=[RankedPick(tmdb_id=candidates[0]["tmdb_id"], blurb="ok")])
+    return RankResult(picks=[RankedPick(tmdb_id=candidates[0]["tmdb_id"])])
 
 
 def test_a_stated_runtime_or_year_never_widens() -> None:
@@ -894,9 +868,7 @@ def test_search_enrichment_only_runs_for_final_ranked_picks() -> None:
 
 
 async def _rank_both(message: str, candidates: list[Title]) -> RankResult:
-    return RankResult(
-        picks=[RankedPick(tmdb_id=c["tmdb_id"], blurb="ok") for c in candidates]
-    )
+    return RankResult(picks=[RankedPick(tmdb_id=c["tmdb_id"]) for c in candidates])
 
 
 def test_search_enrichment_failure_for_one_title_degrades_not_fails(
@@ -940,7 +912,7 @@ def test_search_enrichment_failure_for_one_title_degrades_not_fails(
     assert by_id[202]["runtime_minutes"] == 90
 
 
-def test_enrich_known_title_returns_full_row_with_no_blurb() -> None:
+def test_enrich_known_title_returns_full_row() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok(
         "/movie/101",
@@ -983,7 +955,6 @@ def test_enrich_known_title_returns_full_row_with_no_blurb() -> None:
     assert pick["available_on"] == [
         {"provider_id": 8, "provider_name": "Netflix", "logo_url": None}
     ]
-    assert pick["blurb"] == ""
     assert pick["unavailable"] is False
 
 
@@ -1091,9 +1062,7 @@ def _capture_rank(seen: list[list[Title]]) -> Ranker:
 
     async def fake_rank(message: str, candidates: list[Title]) -> RankResult:
         seen.append(candidates)
-        return RankResult(
-            picks=[RankedPick(tmdb_id=c["tmdb_id"], blurb="ok") for c in candidates]
-        )
+        return RankResult(picks=[RankedPick(tmdb_id=c["tmdb_id"]) for c in candidates])
 
     return fake_rank
 
@@ -1104,7 +1073,7 @@ def _capture_message(messages: list[str], *, pick: int | None = None) -> Ranker:
 
     async def fake_rank(message: str, candidates: list[Title]) -> RankResult:
         messages.append(message)
-        picks = [] if pick is None else [RankedPick(tmdb_id=pick, blurb="ok")]
+        picks = [] if pick is None else [RankedPick(tmdb_id=pick)]
         return RankResult(picks=picks)
 
     return fake_rank
@@ -2394,9 +2363,7 @@ def test_relaxing_keeps_the_titles_that_matched_exactly_and_leads_with_them() ->
 
 async def _rank_reversed(message: str, candidates: list[Title]) -> RankResult:
     return RankResult(
-        picks=[
-            RankedPick(tmdb_id=c["tmdb_id"], blurb="ok") for c in reversed(candidates)
-        ]
+        picks=[RankedPick(tmdb_id=c["tmdb_id"]) for c in reversed(candidates)]
     )
 
 
@@ -2436,7 +2403,7 @@ def test_relaxing_keeps_exact_matches_the_cut_would_otherwise_discard() -> None:
         wide = [c for c in candidates if c["tmdb_id"] >= 201]
         exact = [c for c in candidates if c["tmdb_id"] < 201]
         return RankResult(
-            picks=[RankedPick(tmdb_id=c["tmdb_id"], blurb="ok") for c in wide + exact]
+            picks=[RankedPick(tmdb_id=c["tmdb_id"]) for c in wide + exact]
         )
 
     result = _search(
@@ -2451,10 +2418,7 @@ def test_relaxing_keeps_exact_matches_the_cut_would_otherwise_discard() -> None:
 
 async def _rank_last_three(message: str, candidates: list[Title]) -> RankResult:
     return RankResult(
-        picks=[
-            RankedPick(tmdb_id=c["tmdb_id"], blurb="ok")
-            for c in reversed(candidates[-3:])
-        ]
+        picks=[RankedPick(tmdb_id=c["tmdb_id"]) for c in reversed(candidates[-3:])]
     )
 
 
@@ -2648,14 +2612,11 @@ def test_search_tops_up_to_the_floor_when_the_model_underdelivers() -> None:
     fake_tmdb.ok("/discover/movie", _page(*range(101, 109)))
 
     async def rank_one(message: str, candidates: list[Title]) -> RankResult:
-        return RankResult(picks=[RankedPick(tmdb_id=101, blurb="fits")])
+        return RankResult(picks=[RankedPick(tmdb_id=106)])
 
     result = _search(fake_tmdb, rank_model=rank_one)
 
-    assert [p["tmdb_id"] for p in result.picks] == [101, 102, 103, 104, 105]
-    assert result.picks[0]["blurb"] == "fits"
-    # Nothing here is explaining a fit, so nothing claims to.
-    assert [p["blurb"] for p in result.picks[1:]] == ["", "", "", ""]
+    assert [p["tmdb_id"] for p in result.picks] == [106, 101, 102, 103, 104]
 
 
 def test_search_top_up_never_exceeds_an_explicit_count() -> None:
@@ -3008,7 +2969,7 @@ def test_a_widened_query_never_loses_an_exact_match() -> None:
     async def rank_widened_only(message: str, candidates: list[Title]) -> RankResult:
         return RankResult(
             picks=[
-                RankedPick(tmdb_id=c["tmdb_id"], blurb="ok")
+                RankedPick(tmdb_id=c["tmdb_id"])
                 for c in candidates
                 if c["tmdb_id"] >= 200
             ]
@@ -3026,35 +2987,6 @@ def test_a_widened_query_never_loses_an_exact_match() -> None:
     assert len(ids) == RESULT_CEILING
 
 
-def test_a_reserved_exact_match_carries_no_blurb() -> None:
-    """Same shape the floor top-up already returns. A blurb would mean a
-    second rank call, against a 15 req/min free tier."""
-    fake_tmdb = FakeTMDB()
-    fake_tmdb.ok("/search/keyword", {"results": [{"id": 42, "name": "slow burn"}]})
-    fake_tmdb.ok("/discover/movie", _page(101))
-    fake_tmdb.ok("/discover/movie", _page(201, 202, 203, 204, 205))
-
-    async def fake_interpret(message: str) -> Intent:
-        return make_intent(keywords=["slow burn"])
-
-    async def rank_widened_only(message: str, candidates: list[Title]) -> RankResult:
-        return RankResult(
-            picks=[
-                RankedPick(tmdb_id=c["tmdb_id"], blurb="ok")
-                for c in candidates
-                if c["tmdb_id"] >= 200
-            ]
-        )
-
-    result = _search(
-        fake_tmdb, interpret_model=fake_interpret, rank_model=rank_widened_only
-    )
-
-    assert result.picks[0]["tmdb_id"] == 101
-    assert result.picks[0]["blurb"] == ""
-    assert result.picks[1]["blurb"] == "ok"
-
-
 def test_nothing_is_reserved_when_the_query_was_never_widened() -> None:
     """With no rung fired every candidate is rung 0, so an unguarded
     reservation would hand back the whole page instead of the rank call's picks."""
@@ -3063,14 +2995,13 @@ def test_nothing_is_reserved_when_the_query_was_never_widened() -> None:
 
     async def rank_a_few(message: str, candidates: list[Title]) -> RankResult:
         return RankResult(
-            picks=[RankedPick(tmdb_id=c["tmdb_id"], blurb="ok") for c in candidates[:6]]
+            picks=[RankedPick(tmdb_id=c["tmdb_id"]) for c in candidates[:6]]
         )
 
     result = _search(fake_tmdb, rank_model=rank_a_few)
 
     assert result.relaxed == []
     assert len(result.picks) == 6
-    assert all(p["blurb"] == "ok" for p in result.picks)
 
 
 def test_a_named_person_is_never_a_rung() -> None:
@@ -3640,12 +3571,11 @@ def test_one_line_reads_a_whitespace_only_field_as_absent() -> None:
     assert _one_line("  \u2028 ") == ""
 
 
-def test_the_shared_tone_reaches_all_three_prompts() -> None:
-    """_TONE exists so the opener, a blurb and an outcome sentence come from
-    one assistant; a prompt assembled without it drifts silently."""
+def test_the_shared_tone_reaches_both_prompts_that_write_prose() -> None:
+    """_TONE exists so the opener and an outcome sentence come from one
+    assistant; a prompt assembled without it drifts silently."""
     for prompt in (
         _INTERPRET_SYSTEM_PROMPT.template,
-        _RANK_SYSTEM_PROMPT,
         _OUTCOME_SYSTEM_PROMPT,
     ):
         assert prompt.startswith(_TONE)
@@ -3656,7 +3586,7 @@ def test_the_answer_rules_reach_the_two_prompts_that_write_stored_text() -> None
     text, which graph.py's _history_messages replays into the next turn's interpret
     call — where a film this turn invented reads as a title request. In the
     interpret prompt the rules frame every answer kind, not one. The rank call
-    is excluded: its job is a list of per-title blurbs, and none of them is stored."""
+    is excluded: it writes no text, only ids."""
     assert _ANSWER_RULES in _INTERPRET_SYSTEM_PROMPT.template
     assert _ANSWER_RULES in _OUTCOME_SYSTEM_PROMPT
     assert _ANSWER_RULES not in _RANK_SYSTEM_PROMPT
@@ -4197,7 +4127,6 @@ def test_results_page_returns_one_enriched_page_with_totals() -> None:
     assert out["total_pages"] == 62
     assert out["total_results"] == 1240
     assert [p["tmdb_id"] for p in out["picks"]] == [101, 102]
-    assert all(p["blurb"] == "" for p in out["picks"])
     params = fake_tmdb.params_for("/discover/movie")
     assert params["page"] == "2"
     assert params["watch_region"] == "GB"

@@ -193,7 +193,6 @@ def test_titles_enriches_known_ids() -> None:
     [pick] = resp.json()
     assert pick["tmdb_id"] == 101
     assert pick["title"] == "Fake Heist"
-    assert pick["blurb"] == ""
     assert pick["unavailable"] is False
 
 

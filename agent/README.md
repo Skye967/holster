@@ -199,9 +199,9 @@ subscriptions or about rentals (`monetization`). The search node runs
 real region, and the caller's real providers unless the turn asks about rentals — a rent
 turn has no provider list to filter on, and what a card claims about streaming is cut to
 the caller's subscriptions either way, when availability is merged in. The rank call has
-the model pick and explain the *real* candidates that came back — its output schema
-carries no title metadata, only a selected id and a blurb, so a manipulated overview can
-win a bad blurb at worst, never assert a fake title. The rank call says nothing about
+the model pick from the *real* candidates that came back — its output schema carries no
+title metadata, only selected ids, so a manipulated overview can sway the ranking or make
+the turn fail, but never assert a fake title. The rank call says nothing about
 how many picks a turn shows; `finish_search()` owns the whole size band. A
 recommendation list aims for `RESULT_FLOOR`..`RESULT_CEILING` titles. Paging reads
 toward the ceiling until TMDB has no next page — a thin page usually means exclusion ate
@@ -249,9 +249,9 @@ candidate position, since the rank call orders by fit and TMDB's order is the on
 for; the rank call is also told the list's order, because no reordering brings back a
 title it passed over — and only then cuts to the limit — in that order, because cutting in
 the model's own fit order could discard every exact match a widened query found. Both
-the guarantee and the floor carry no blurb, being properties of this code rather than
-requests made of the model, for the same reason `finish_search()` validates ids rather
-than asking for valid ones.
+the guarantee and the floor are properties of this code rather than requests made of the
+model, for the same reason `finish_search()` validates ids rather than asking for valid
+ones.
 
 The widening is bounded by `LADDER_BUDGET_SECONDS`, not run to exhaustion: paging plus
 rungs is many sequential rounds of `discover()` calls at its ceiling, under the
@@ -336,32 +336,23 @@ stated. The copy says exactly that.
 
 ## Voice
 
-Every sentence the user reads is written by the model, bar the ones that cannot be.
-`_TONE` in `catalog_tool.py` is prepended to all three system prompts, so the opener, a
-blurb, a clarifying question and an outcome sentence come from one assistant rather than
-three. It says who is talking — a friendly film and TV buff with opinions, who makes a
-case rather than overselling — and how: plain words, one or two sentences. It forbids
-nothing the rank call's job needs: that call is asked for a list of per-title blurbs, so a
-tone rule forbidding lists or counts would contradict the job on the same call. It
-repeats two guardrails in the character's voice: an opener, written before anything is
-checked, never names a film from memory, and nothing it writes says from memory where a
-title streams.
-
-A blurb's hook may come from what the model knows about the title — a performance, the
-director, the ending — not only the overview the rank call is sent. A wrong clause there
-sits beside a card whose title, year, rating, genres, runtime, cast and availability are
-TMDB's either way, so the cost of a slip is one clause, not a wrong card. The blurb is told to say
-only what it is sure of and never to assert where a title streams, awards, or ratings.
-If blurbs assert false things, the fix is tightening that clause or sending the call more
-real data, not confining hooks to the overview.
+Every sentence the assistant says is written by the model, bar the ones that cannot be. A
+card's description is TMDB's, not the assistant's. `_TONE` in `catalog_tool.py` is
+prepended to the interpret and outcome prompts, so the opener, a clarifying question and
+an outcome sentence come from one assistant rather than two. The rank call writes no
+prose, so its prompt goes without. `_TONE` says who is talking — a friendly film and TV
+buff with opinions, who makes a case rather than overselling — and how: plain words, one
+or two sentences. It repeats two guardrails in the character's voice: an opener, written
+before anything is checked, never names a film from memory, and nothing it writes says
+from memory where a title streams.
 
 `_ANSWER_RULES` carries what a whole answer owes — name no film the user did not, give no
 count, never say the catalog has run out, always say what to try next — and goes only to
 the outcome prompt and to the interpret prompt, where it frames every `answer` kind.
 Those two produce the text the gateway stores as the turn's assistant text, which is read
 back into the next turn's interpret call, where a named film reads as a title request and
-a number as a limit. A blurb is exempt: only its title reaches history, in the gateway's
-"Suggested: …" or "Suggested to rent or buy: …" line.
+a number as a limit. A search's picks reach history only in the line the gateway writes:
+"Suggested: …" or "Suggested to rent or buy: …".
 
 `answer` has four kinds — `capability`, `clarifying`, `chat` for film and TV talk that
 wants no search ("is Heat any good?"), and `off_topic` for a decline. Short of the cap

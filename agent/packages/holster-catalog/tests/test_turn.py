@@ -50,6 +50,7 @@ from holster_catalog.testing import (
     lookup_call,
     ok_compose,
     rank_reply,
+    raw_movie,
     raw_movie_full,
     raw_named,
     scripted,
@@ -229,9 +230,7 @@ def test_a_search_yields_its_intent_then_results() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})  # MOVIE_A is id 101
     req = _Req()
-    model = scripted(
-        search_call(keywords=["heist"]), rank_reply(101, blurb="great fit")
-    )
+    model = scripted(search_call(keywords=["heist"]), rank_reply(101))
 
     events = asyncio.run(_collect(req, fake_tmdb.client(), model))
 
@@ -239,7 +238,6 @@ def test_a_search_yields_its_intent_then_results() -> None:
     assert events[0].args.keywords == ["heist"]
     [pick] = events[1].picks
     assert pick["title"] == "Fake Heist"
-    assert pick["blurb"] == "great fit"
     assert events[1].relaxed == []
     assert events[1].kind == "search"
     # Enrichment reaches the outcome: genre_names is a pure
@@ -253,6 +251,20 @@ def test_a_search_yields_its_intent_then_results() -> None:
     assert pick["runtime_minutes"] is None
     assert pick["cast"] == []
     assert pick["available_on"] == []
+
+
+def test_the_rank_calls_picks_are_shown_in_its_order() -> None:
+    """Five picks meet the floor, so no top-up can stand in for them, and
+    their order is not TMDB's."""
+    fake_tmdb = FakeTMDB()
+    rows = [raw_movie(i) for i in range(101, 107)]
+    fake_tmdb.ok("/discover/movie", {"results": rows})
+    model = scripted(search_call(), rank_reply(105, 103, 101, 104, 102))
+
+    events = asyncio.run(_collect(_Req(), fake_tmdb.client(), model))
+
+    assert [type(e) for e in events] == [Intent, Results]
+    assert [p["tmdb_id"] for p in events[1].picks] == [105, 103, 101, 104, 102]
 
 
 def test_no_candidates_after_ladder_emits_a_message_naming_what_was_relaxed() -> None:
@@ -529,7 +541,6 @@ def test_results_carry_the_note_for_a_widened_search() -> None:
 
     assert results.relaxed == ["keywords"]
     assert "the theme" in results.note
-    assert results.picks[0]["blurb"] == "fits"
 
 
 def test_the_note_is_empty_when_nothing_was_relaxed() -> None:
@@ -588,11 +599,9 @@ def test_a_lookup_opener_arrives_before_its_interpreting_line() -> None:
 
 def test_the_callers_services_and_todays_date_reach_interpret_and_not_rank() -> None:
     """A capability answer can only name the caller's services if the
-    interpret call is told them. The rank call is not: a blurb naming a
-    service would sit beside a card whose availability line is computed from
-    the real subscriptions, and the two contradicting each other is the trust
-    bug that path guards. Today's date goes the same way: only the interpret
-    call picks a year."""
+    interpret call is told them. The rank call is not: it returns only
+    ids, so nothing it writes can name a service. Today's date goes the same
+    way: only the interpret call picks a year."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
     req = _Req(

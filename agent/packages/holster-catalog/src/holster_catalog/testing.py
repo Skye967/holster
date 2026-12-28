@@ -253,9 +253,9 @@ def answer_call(text: str, kind: str) -> AIMessage:
     return _tool_call("answer", {"text": text, "kind": kind})
 
 
-def rank_reply(*tmdb_ids: int, blurb: str = "fits") -> AIMessage:
+def rank_reply(*tmdb_ids: int) -> AIMessage:
     """Call two: RankResult as JSON text, picking these ids in this order."""
-    picks = [RankedPick(tmdb_id=i, blurb=blurb) for i in tmdb_ids]
+    picks = [RankedPick(tmdb_id=i) for i in tmdb_ids]
     return AIMessage(content=RankResult(picks=picks).model_dump_json())
 
 
