@@ -455,7 +455,7 @@ func TestNewAgentCallerStreamsEventsInOrder(t *testing.T) {
 		flusher := w.(http.Flusher)
 		for _, line := range []string{
 			`{"type":"intent","intent":{"media_type":"movie"}}`,
-			`{"type":"results","picks":[{"tmdb_id":1,"title":"Fake Heist","genre_names":["Crime"],"runtime_minutes":102,"cast":["Star"],"available_on":[{"provider_id":8,"provider_name":"Netflix"}],"rent_on":[{"provider_id":2,"provider_name":"Apple TV"}],"watch_link":"https://www.themoviedb.org/movie/949-heat/watch?locale=US","blurb":"fits"}]}`,
+			`{"type":"results","picks":[{"tmdb_id":1,"title":"Fake Heist","genre_names":["Crime"],"runtime_minutes":102,"cast":["Star"],"available_on":[{"provider_id":8,"provider_name":"Netflix"}],"rent_on":[{"provider_id":2,"provider_name":"Apple TV"}],"watch_link":"https://www.themoviedb.org/movie/949-heat/watch?locale=US"}]}`,
 			`{"type":"done"}`,
 		} {
 			w.Write([]byte(line + "\n"))
@@ -713,7 +713,6 @@ func TestChatTurnStreamsInterpretingResultsAndDone(t *testing.T) {
 			AvailableOn:    []agentProvider{{ProviderID: 8, ProviderName: "Netflix"}},
 			RentOn:         []agentProvider{{ProviderID: 2, ProviderName: "Apple TV"}},
 			WatchLink:      &watchLink,
-			Blurb:          "fits",
 		}}},
 		agentEvent{Type: "done"},
 	)

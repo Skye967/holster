@@ -475,7 +475,6 @@ _PICK = {
     "available_on": [],
     "rent_on": [],
     "watch_link": None,
-    "blurb": "fits",
 }
 _INTENT = {
     "media_type": "movie",
@@ -549,7 +548,6 @@ def test_a_lookup_on_the_wire() -> None:
         "overview": "An overview.",
         "genre_ids": [],
         "genre_names": [],
-        "blurb": "",
     }
 
     assert _wire_turn(model, fake_tmdb) == [

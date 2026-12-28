@@ -307,10 +307,9 @@ def rank_node(model: BaseChatModel) -> _ModelNode:
 
     A reply that cannot be read as a RankResult ends the turn, with no retry.
     The parser repairs cut-off JSON and nothing here reads the finish reason,
-    so a truncated reply can pass with its last blurb cut or its last picks
-    gone. That is the accepted cost: no call sets max_output_tokens, so the cap
-    is the model's own, far past a rank reply. Setting one means checking
-    finish_reason here via include_raw."""
+    so a truncated reply can pass with its last picks gone. That is the accepted
+    cost: no call sets max_output_tokens, so the cap is the model's own, far past
+    a rank reply. Setting one means checking finish_reason here via include_raw."""
     ranker = model.with_structured_output(RankResult, method="json_schema")
 
     async def rank(state: TurnState, runtime: Runtime[TurnContext]) -> TurnState:

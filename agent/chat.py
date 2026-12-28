@@ -12,7 +12,7 @@ Event shapes on the wire (one JSON object per line):
         "picks": [{...Title fields, "genre_names":
         [...], "runtime_minutes": int | None, "cast": [...], "available_on":
         [...Provider fields] | None, "rent_on": [...Provider fields] | None,
-        "watch_link": str | None, "blurb": str}]}
+        "watch_link": str | None}]}
         -- available_on and rent_on are None only when the availability check
            itself failed — see catalog_tool.py's _safe_availability. Empty is
            a different answer on each: available_on [] means the title streams

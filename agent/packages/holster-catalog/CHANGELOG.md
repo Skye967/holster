@@ -5,6 +5,19 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.14.0 - 2026-12-28
+
+### Changed
+
+- The rank call returns only the ids it picks, best first. It no longer writes a
+  sentence or two about each one, and its prompt no longer carries the assistant's
+  voice.
+
+### Removed
+
+- `blurb` from every pick: `Results.picks`, and what `results_page` and
+  `enrich_watchlist` return. A pick's `overview` is TMDB's description.
+
 ## 0.13.1 - 2026-12-18
 
 ### Fixed

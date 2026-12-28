@@ -1728,10 +1728,10 @@ func (i agentIntent) renting() bool { return i.Monetization == "rent" }
 
 // agentPick mirrors one entry of chat.py's "results" event: a tmdb.Title
 // merged with per-title runtime/cast (tmdb.TitleDetails), resolved genre
-// names, where the title can be watched — streaming filtered to the caller's
-// own subscriptions, rentals not — and the rank call's blurb. Forwarded to the
-// browser close to verbatim: the title-card rendering, including which of
-// the two availability lines a card shows, is the browser's job.
+// names, and where the title can be watched — streaming filtered to the
+// caller's own subscriptions, rentals not. Forwarded to the browser close to
+// verbatim: the title-card rendering, including which of the two availability
+// lines a card shows, is the browser's job.
 type agentPick struct {
 	TMDBID         int      `json:"tmdb_id"`
 	MediaType      string   `json:"media_type"`
@@ -1764,7 +1764,6 @@ type agentPick struct {
 	// nil pointer, and web/src/lib/chat-socket.ts's AgentPick declares
 	// watch_link as a required `string | null`.
 	WatchLink *string `json:"watch_link"`
-	Blurb     string  `json:"blurb"`
 	// True only for a watchlist row or a title's details whose TMDB lookup
 	// failed or the id no longer resolves — every other field on such a
 	// row is then a Go zero value, not real data. Absent (false) on every

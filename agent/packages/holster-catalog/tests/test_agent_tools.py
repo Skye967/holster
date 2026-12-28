@@ -61,7 +61,7 @@ def test_the_scripted_model_returns_a_tool_call_then_rank_json() -> None:
             {"name": "search_catalog", "args": {"media_type": "movie"}, "id": "1"}
         ],
     )
-    call_two = AIMessage(content='{"picks": [{"tmdb_id": 7, "blurb": "Fits."}]}')
+    call_two = AIMessage(content='{"picks": [{"tmdb_id": 7}]}')
     model = ScriptedChatModel(messages=iter([call_one, call_two]))
     bound = model.bind_tools(CATALOG_TOOLS)
 

@@ -48,7 +48,6 @@ export interface AgentPick {
   // null on that same failed check, and when the URL wasn't https (the agent
   // drops it); the card falls back to plain text either way.
   watch_link: string | null
-  blurb: string
   // True only for a watchlist row or a title's details whose TMDB lookup failed
   // or the id no longer resolves — every other field is then a zero value,
   // not real data. Absent (falsy) on every /chat pick.
