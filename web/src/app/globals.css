@@ -7,7 +7,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
+  --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -115,6 +115,37 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* The landing page's accent, and nowhere else in the app.
+   opengraph-image.tsx repeats it as a hex literal. Text on it is the dark
+   foreground: white fails contrast on this orange. */
+@theme {
+  --color-landing: #ff6a2b;
+  --color-landing-foreground: #160903;
+  --color-landing-hover: #ff8550;
+}
+
+/* The landing page's poster wall drifts as the page scrolls, each column by
+   its own --landing-drift, set beside its offset in landing.tsx's PosterWall.
+   It stands still without scroll-driven animations or with reduced motion.
+   Plain CSS rather than an animate-* utility: the animation shorthand those
+   write resets animation-timeline. The columns' offsets are margins, so this
+   transform does not replace them. */
+@keyframes landing-wall-drift {
+  to {
+    transform: translateY(var(--landing-drift));
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .landing-wall-column {
+      animation: landing-wall-drift linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 900px;
+    }
+  }
 }
 
 @layer base {

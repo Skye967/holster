@@ -11,8 +11,8 @@ import {
 import { setSubscription } from "@/lib/subscriptions"
 
 // Where every sign-in and sign-up lands (the fallbackRedirectUrl on both
-// Clerk components, and what signInHref points at). Carries a guest's ticked
-// services into the account before any page renders, so the
+// Clerk components, and what signInHref and signUpHref point at). Carries a
+// guest's ticked services into the account before any page renders, so the
 // picker and the chat gate see the rows on their first load — a migration
 // beside the page would race it. A Route Handler because it's the one place
 // that can both write and clear the cookie. Cookie picks are always added,

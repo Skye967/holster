@@ -4,7 +4,7 @@ import { useAuth } from "@clerk/nextjs"
 import { Search } from "lucide-react"
 import Image from "next/image"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -18,7 +18,12 @@ import {
   gatewayFetch,
   withTimeout,
 } from "@/lib/gateway"
-import { MAX_GUEST_PROVIDERS } from "@/lib/guest"
+import {
+  MAX_GUEST_PROVIDERS,
+  SERVICES_PARAM,
+  carriedChanges,
+  parseGuestProviders,
+} from "@/lib/guest"
 import { setGuestProvider } from "@/lib/guest-actions"
 import { setSubscription } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
@@ -29,6 +34,13 @@ const SAVE_FAILED_TEXT = "Couldn't save that — try again"
 
 // How long the button says the save worked.
 const SAVED_MESSAGE_MS = 3000
+
+// The catalog load's own bound, longer than GATEWAY_CALL_TIMEOUT_MS: when the
+// streaming_providers row is missing or stale, the gateway waits up to
+// providersRefreshTimeout (gateway/providers.go, 15s) on the agent, then
+// answers anyway, with the stale list or none. This covers that wait plus the
+// database calls around it when they are healthy.
+const CATALOG_LOAD_TIMEOUT_MS = 20_000
 
 // Always-visible providers, picked by hand rather than TMDB's display_priority
 // — that ranking surfaces channel add-ons and split paid tiers (Paramount+ and
@@ -82,6 +94,13 @@ function defaultProviders(
 // streaming_subscriptions) and the cookie's ids for a guest (lib/guest.ts),
 // as the server read them — the same shape ChatSessionProvider takes.
 //
+// With `onboarding`, the services the landing page picked arrive in the link's
+// SERVICES_PARAM. Each one the catalog lists and that isn't already saved
+// starts as an unsaved change, so nothing is saved until the button is
+// pressed. Read here from the address, not passed down by the page: a page
+// that Back restores from Next's client cache would still carry the picks in
+// its props after leave() has taken them out of the link.
+//
 // A switch only marks a change; a button saves them all. That is "Apply" beside
 // the search box, or with `onboarding`, the "Continue" under the list that also
 // moves on to /browse.
@@ -98,6 +117,8 @@ export function StreamingPicker({
 }) {
   const { getToken, isLoaded } = useAuth()
   const router = useRouter()
+  const param = useSearchParams().get(SERVICES_PARAM)
+  const carried = onboarding ? parseGuestProviders(param ?? undefined) : []
   const guest = guestProviders !== null
   // Read once, when the catalog lands, to seed each row's switch. A ref rather
   // than the prop directly because setGuestProvider revalidates this layout on
@@ -106,6 +127,12 @@ export function StreamingPicker({
   // Never written — the cookie is the source of truth for a guest's picks, and
   // it is maintained server-side.
   const initialGuestIds = useRef(guestProviders)
+  // Applied to the first catalog that lands, then emptied, so a later run of
+  // the load effect keeps the visitor's edits instead of resetting them to the
+  // link's picks. A ref rather than `carried` for the same reason as
+  // initialGuestIds: as a dependency of the load effect it would refetch the
+  // catalog.
+  const carriedIds = useRef(carried)
   const [providers, setProviders] = useState<ProviderEntry[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [search, setSearch] = useState("")
@@ -157,22 +184,31 @@ export function StreamingPicker({
       try {
         // /guest/providers carries no subscribed flag — the browser is the
         // only thing that knows a guest's picks, so it merges them here.
-        const res = guest
-          ? await gatewayFetch("/guest/providers", {}, null)
-          : await gatewayFetch("/api/providers", {}, getToken)
+        // Bounded, so a hung gateway ends in loadError, which shows the way
+        // out below, rather than in skeletons and a disabled button.
+        const signal = AbortSignal.timeout(CATALOG_LOAD_TIMEOUT_MS)
+        const res = await withTimeout(
+          guest
+            ? gatewayFetch("/guest/providers", { signal }, null)
+            : gatewayFetch("/api/providers", { signal }, getToken),
+          CATALOG_LOAD_TIMEOUT_MS,
+        )
         if (!res.ok) throw new Error(`status ${res.status}`)
         const data: ProviderEntry[] = await res.json()
         if (cancelled) return
-        setProviders(
-          guest
-            ? data.map((p) => ({
-                ...p,
-                subscribed: (initialGuestIds.current ?? []).includes(
-                  p.provider_id,
-                ),
-              }))
-            : data,
-        )
+        const loaded = guest
+          ? data.map((p) => ({
+              ...p,
+              subscribed: (initialGuestIds.current ?? []).includes(
+                p.provider_id,
+              ),
+            }))
+          : data
+        setProviders(loaded)
+        if (carriedIds.current.length > 0) {
+          setChanged(carriedChanges(loaded, carriedIds.current))
+          carriedIds.current = []
+        }
       } catch {
         if (!cancelled) setLoadError(true)
       }
@@ -204,6 +240,21 @@ export function StreamingPicker({
       ),
     )
     setPhase("idle")
+  }
+
+  // Run on each way on from onboarding to /browse. The carried picks leave the
+  // link first, so Back to this page doesn't tick again a service the visitor
+  // unticked; the link keeps them until then, so a reload before Continue
+  // doesn't lose them. Next's router picks up the native replaceState.
+  function stripCarried() {
+    if (carried.length > 0) {
+      window.history.replaceState(null, "", window.location.pathname)
+    }
+  }
+
+  function leave() {
+    stripCarried()
+    router.push("/browse")
   }
 
   function discard() {
@@ -273,7 +324,7 @@ export function StreamingPicker({
       // replaces this page. Someone who already left by the menu stays there,
       // but a menu page still loading is overridden: this one is mounted until
       // it arrives.
-      if (mounted.current) router.push("/browse")
+      if (mounted.current) leave()
       return
     }
 
@@ -293,12 +344,15 @@ export function StreamingPicker({
   }
 
   // Shown while loading and after a load error too: skipping must never depend
-  // on the catalog.
+  // on the catalog. The one wait is for services the link carried, which
+  // become changes only once the catalog lands: until then "Continue" stands
+  // in for them, disabled, so "Skip for now" can't drop them.
+  const awaitingCarried = carried.length > 0 && !providers && !loadError
   const next = onboarding ? (
-    tickedCount > 0 || changed.size > 0 ? (
+    tickedCount > 0 || changed.size > 0 || awaitingCarried ? (
       <Button
-        onClick={() => (changed.size > 0 ? save() : router.push("/browse"))}
-        disabled={saving}
+        onClick={() => (changed.size > 0 ? save() : leave())}
+        disabled={saving || awaitingCarried}
         focusableWhenDisabled
         size="lg"
         className="mt-4 h-11 aria-disabled:opacity-50 sm:h-9"
@@ -307,7 +361,7 @@ export function StreamingPicker({
       </Button>
     ) : (
       <Button
-        render={<Link href="/browse" />}
+        render={<Link href="/browse" onNavigate={stripCarried} />}
         nativeButton={false}
         variant="link"
         className="mt-4 h-11 px-0 sm:h-9"

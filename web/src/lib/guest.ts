@@ -1,8 +1,8 @@
 // A guest is a browser with no Clerk session. Its ticked
 // streaming services live in this cookie rather than streaming_subscriptions,
 // written only through guest-actions.ts so Next's client cache is invalidated
-// on every change. No next/headers import here: this module is shared with
-// client components, which only need the parser and the sign-in link.
+// on every change. No next/headers import here: client components import
+// from this module too.
 
 export const GUEST_PROVIDERS_COOKIE = "guest_providers"
 
@@ -44,7 +44,7 @@ export function readGuestProviders(store: {
   return parseGuestProviders(store.get(GUEST_PROVIDERS_COOKIE)?.value)
 }
 
-// The counterpart to signInHref: what /signed-in accepts back as `next`.
+// The counterpart to signedInHref: what /signed-in accepts back as `next`.
 // Resolved with the same parser that will resolve the redirect, then compared
 // by origin — a character-level guard misses what URL parsing strips, so
 // "/\t/evil.com" would read as "//evil.com" and leave the site. Anything that
@@ -60,11 +60,47 @@ export function safeNext(value: string | null, base: URL): string {
   }
 }
 
-// Clerk returns to redirect_url after sign-in (or sign-up via its own link).
-// That's always /signed-in (app/signed-in/route.ts), which carries the
-// guest's picks into the account and then sends them on to `next` — so a
-// guest who taps a signed-in-only control lands back where they were.
+// Clerk returns to redirect_url after sign-in or sign-up. That's always
+// /signed-in (app/signed-in/route.ts), which carries the guest's picks into
+// the account and then sends them on to `next` — so a guest who taps a
+// signed-in-only control lands back where they were.
 export function signInHref(returnTo: string): string {
-  const landing = `/signed-in?next=${encodeURIComponent(returnTo)}`
-  return `/sign-in?redirect_url=${encodeURIComponent(landing)}`
+  return `/sign-in?redirect_url=${encodeURIComponent(signedInHref(returnTo))}`
+}
+
+// The same for a new account: the landing page's "Sign up" uses it to reach
+// /onboarding with the services picked there.
+export function signUpHref(returnTo: string): string {
+  return `/sign-up?redirect_url=${encodeURIComponent(signedInHref(returnTo))}`
+}
+
+function signedInHref(returnTo: string): string {
+  return `/signed-in?next=${encodeURIComponent(returnTo)}`
+}
+
+// The query parameter that carries the landing page's picks to /onboarding,
+// read by streaming-picker.tsx with parseGuestProviders. In the link rather
+// than the cookie: a guest with saved services is redirected from / to
+// /browse, so saving on each tap would take them off the page they are
+// picking on.
+export const SERVICES_PARAM = "services"
+
+export function onboardingHref(picks: number[]): string {
+  return picks.length === 0
+    ? "/onboarding"
+    : `/onboarding?${SERVICES_PARAM}=${picks.join(",")}`
+}
+
+// The services a link's ids add on /onboarding: each one the catalog lists
+// and that isn't already saved. Only ever adds: a service already saved stays
+// ticked, whatever the link holds.
+export function carriedChanges(
+  catalog: { provider_id: number; subscribed: boolean }[],
+  ids: number[],
+): Set<number> {
+  return new Set(
+    catalog
+      .filter((p) => !p.subscribed && ids.includes(p.provider_id))
+      .map((p) => p.provider_id),
+  )
 }

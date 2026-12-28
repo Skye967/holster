@@ -1,13 +1,9 @@
 import {
-  Ban,
   Bookmark,
   BookmarkCheck,
-  Eye,
   MoreHorizontal,
   RotateCcw,
   Star,
-  ThumbsDown,
-  ThumbsUp,
 } from "lucide-react"
 import Image from "next/image"
 
@@ -30,19 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import type { RowStatus } from "@/hooks/use-row-status"
 import type { AgentPick, AgentProvider } from "@/lib/chat-socket"
-import type { Verdict } from "@/lib/verdicts"
-
-// The four judgments, set from the smaller judgment control below —
-// want_to_watch is
-// deliberately not one of these, since it has its own always-visible bookmark
-// control. Order matches title_verdicts' check constraint
-// (supabase/migrations/20260903002450_verdicts.sql).
-const JUDGMENTS: { value: Verdict; label: string; icon: typeof ThumbsUp }[] = [
-  { value: "liked", label: "Liked", icon: ThumbsUp },
-  { value: "disliked", label: "Disliked", icon: ThumbsDown },
-  { value: "seen", label: "Seen", icon: Eye },
-  { value: "not_interested", label: "Not interested", icon: Ban },
-]
+import { JUDGMENTS, type Verdict } from "@/lib/verdicts"
 
 function formatRuntime(minutes: number | null): string | null {
   if (minutes == null) return null

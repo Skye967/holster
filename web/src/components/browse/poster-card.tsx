@@ -10,7 +10,7 @@ import { Dialog, DialogTrigger } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { verdictKey, type Verdict } from "@/lib/verdicts"
 
-// not_interested gets no mark, though title-card.tsx's JUDGMENTS lists it with
+// not_interested gets no mark, though verdicts.ts's JUDGMENTS lists it with
 // the ratings: a tick would read as "watched" on a title the user turned down.
 function Mark({ verdict }: { verdict?: Verdict }) {
   if (verdict === undefined || verdict === "not_interested") return null
