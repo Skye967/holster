@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 import main
 from chat import _wire
-from holster_catalog import Intent, RowCache, build_turn
+from holster_catalog import Intent, RowCache, TitleCache, build_turn
 from holster_catalog.testing import (
     MOVIE_A,
     FakeTMDB,
@@ -28,6 +28,7 @@ from main import (
     asgi_app,
     get_agent,
     get_row_cache,
+    get_title_cache,
     get_tmdb_client,
     lifespan,
 )
@@ -77,10 +78,13 @@ def test_correlation_id_survives_server_error() -> None:
 
 @pytest.fixture(autouse=True)
 def _overrides() -> Iterator[None]:
-    """Each test gets its own RowCache, one for all its requests, as lifespan()
-    gives the process. The other overrides are the test's to set."""
+    """Each test gets its own RowCache and TitleCache, one of each for all its
+    requests, as lifespan() gives the process. The other overrides are the
+    test's to set."""
     row_cache = RowCache()
+    title_cache = TitleCache()
     app.dependency_overrides[get_row_cache] = lambda: row_cache
+    app.dependency_overrides[get_title_cache] = lambda: title_cache
     yield
     app.dependency_overrides.clear()
 
@@ -171,29 +175,47 @@ def test_providers_requires_region() -> None:
 # shape as /providers, just POST with a body of already-known ids.
 
 
-def test_titles_enriches_known_ids() -> None:
+def test_titles_enriches_known_ids_and_keeps_the_answer() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok(
         "/movie/101",
-        {"id": 101, "title": "Fake Heist", "release_date": "2020-01-01", "credits": {}},
+        {
+            "id": 101,
+            "title": "Fake Heist",
+            "release_date": "2020-01-01",
+            "credits": {},
+            "watch/providers": {"results": {}},
+        },
     )
-    fake_tmdb.ok("/movie/101/watch/providers", {"results": {}})
     app.dependency_overrides[get_tmdb_client] = fake_tmdb.client
+    body = {
+        "watch_region": "US",
+        "watch_providers": [8],
+        "items": [{"tmdb_id": 101, "media_type": "movie"}],
+    }
+
+    first = client.post("/titles", json=body)
+    second = client.post("/titles", json=body)
+
+    assert first.status_code == second.status_code == 200
+    [pick] = first.json()
+    assert pick["tmdb_id"] == 101
+    assert pick["title"] == "Fake Heist"
+    assert pick["available_on"] == []
+    assert pick["unavailable"] is False
+    assert second.json() == first.json()
+    assert fake_tmdb.count("/movie/101") == 1
+
+
+def test_titles_rejects_a_malformed_region() -> None:
+    app.dependency_overrides[get_tmdb_client] = FakeTMDB().client
 
     resp = client.post(
         "/titles",
-        json={
-            "watch_region": "US",
-            "watch_providers": [8],
-            "items": [{"tmdb_id": 101, "media_type": "movie"}],
-        },
+        json={"watch_region": "usa", "items": [{"tmdb_id": 1, "media_type": "movie"}]},
     )
 
-    assert resp.status_code == 200
-    [pick] = resp.json()
-    assert pick["tmdb_id"] == 101
-    assert pick["title"] == "Fake Heist"
-    assert pick["unavailable"] is False
+    assert resp.status_code == 422
 
 
 def test_titles_requires_items() -> None:

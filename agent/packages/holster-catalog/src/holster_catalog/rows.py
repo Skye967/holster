@@ -40,9 +40,9 @@ from holster_catalog.tmdb import (
     OriginalLanguage,
     Title,
     TMDBClient,
+    _checked_region,
     _recall,
     _remember,
-    _validate_region,
     gather_all,
 )
 
@@ -82,10 +82,9 @@ ACCLAIMED_MIN_VOTES = 1000
 HIDDEN_GEM_MIN_RATING = 7.0
 HIDDEN_GEM_MIN_VOTES = 200
 
-# How long a fetched row is served before it is fetched again. This is the
-# library's only cache with a time limit: TMDBClient's person, keyword and
-# title-details caches never expire, and hold no list results. A row is a list,
-# and which titles a service carries changes.
+# How long a fetched row is served before it is fetched again. TMDBClient's
+# person, keyword and title-details caches never expire, and hold no list
+# results. A row is a list, and which titles a service carries changes.
 ROW_TTL = timedelta(hours=6)
 
 # The most rows a RowCache holds, least recently used dropped first. A guest
@@ -433,11 +432,6 @@ def _row(row_id: str) -> Row:
         return _BY_ID[row_id]
     except KeyError:
         raise ValueError(f"unknown row id {row_id!r}") from None
-
-
-def _checked_region(region: str) -> str:
-    _validate_region(region)
-    return region
 
 
 class _RowRequest(BaseModel):

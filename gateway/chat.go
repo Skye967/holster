@@ -1764,6 +1764,13 @@ type agentPick struct {
 	// nil pointer, and web/src/lib/chat-socket.ts's AgentPick declares
 	// watch_link as a required `string | null`.
 	WatchLink *string `json:"watch_link"`
+	// A show's number of seasons and TMDB's status for it ("Returning
+	// Series", "Ended"), on a watchlist row or a title's details only. nil,
+	// and so absent, on a movie, on an unavailable row and on every /chat
+	// pick. `omitempty`, not null, because web/src/lib/chat-socket.ts's
+	// AgentPick declares both optional (`seasons?: number`).
+	Seasons *int    `json:"seasons,omitempty"`
+	Status  *string `json:"status,omitempty"`
 	// True only for a watchlist row or a title's details whose TMDB lookup
 	// failed or the id no longer resolves — every other field on such a
 	// row is then a Go zero value, not real data. Absent (false) on every
