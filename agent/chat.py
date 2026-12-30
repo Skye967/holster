@@ -12,16 +12,22 @@ Event shapes on the wire (one JSON object per line):
         "picks": [{...Title fields, "genre_names":
         [...], "runtime_minutes": int | None, "cast": [...], "available_on":
         [...Provider fields] | None, "rent_on": [...Provider fields] | None,
-        "watch_link": str | None}]}
-        -- available_on and rent_on are None only when the availability check
-           itself failed — see catalog_tool.py's _safe_availability. Empty is
+        "watch_link": str | None, "seasons": int | None,
+        "status": str | None}]}
+        -- available_on and rent_on are None when where the title streams
+           could not be read: a failed details call, a page TMDB no longer
+           has, or an unreadable streaming part — see catalog_tool.py's
+           _merge_enrichment and _enrich_pick. Empty is
            a different answer on each: available_on [] means the title streams
            on none of the caller's own services, rent_on [] that TMDB names no
            rental store in the region. rent_on is where the title can be paid
            for per view and is not cut to the caller's services, see
            catalog_tool.py's _merge_enrichment. watch_link is the region's
            watch page, None on that same failure or when TMDB gave no usable
-           one
+           one. seasons and status are a show's (TMDB's number_of_seasons
+           and status), None for a movie, when the title's details call
+           failed, or when they alone could not be read; runtime_minutes
+           (None) and cast ([]) degrade on their own the same way
         -- kind is which path answered the turn, read from the graph's
            state rather than inferred from intent fields; the gateway
            writes it into stored history (chat.go's summarizePicks)

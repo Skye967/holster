@@ -1,12 +1,20 @@
+"use client"
+
 import {
   Bookmark,
   BookmarkCheck,
   MoreHorizontal,
   RotateCcw,
-  Star,
 } from "lucide-react"
 import Image from "next/image"
+import { useEffect, useRef, useState } from "react"
 
+import {
+  BrowseDialogLayout,
+  TitleWindowContent,
+} from "@/components/browse/browse-dialog"
+import { TitleFacts, TitleWindow } from "@/components/chat/title-window"
+import { CardWhereToWatch } from "@/components/chat/where-to-watch"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -24,102 +32,42 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
 import type { RowStatus } from "@/hooks/use-row-status"
-import type { AgentPick, AgentProvider } from "@/lib/chat-socket"
-import { JUDGMENTS, type Verdict } from "@/lib/verdicts"
+import type { AgentPick } from "@/lib/chat-socket"
+import {
+  JUDGMENTS,
+  toggleSave,
+  verdictState,
+  type Verdict,
+} from "@/lib/verdicts"
 
-function formatRuntime(minutes: number | null): string | null {
-  if (minutes == null) return null
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  return h > 0 ? `${h}h ${m}m` : `${m}m`
+// Whether the element's text is cut off by its line clamp, kept current as
+// its width or text changes and once web fonts have loaded, which can rewrap
+// the text without changing the clamped box's size. Starts false, so "More"
+// never flashes on a description that fits.
+function useClamped(text: string) {
+  const ref = useRef<HTMLParagraphElement>(null)
+  const [clamped, setClamped] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let live = true
+    const measure = () => {
+      if (live) setClamped(el.scrollHeight > el.clientHeight)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    document.fonts.ready.then(measure)
+    return () => {
+      live = false
+      observer.disconnect()
+    }
+  }, [text])
+  return [ref, clamped] as const
 }
 
-// available_on is null when the availability check itself failed, distinct
-// from an empty array (confirmed on none of the caller's services) — these
-// must read differently, never collapsed to the same "nothing here" state
-// (see AgentPick's own comment). available_on has already been cut to the
-// user's own services by the agent; rent_on has not been, because those are
-// stores rather than subscriptions.
-//
-// One rule for every card, with no per-turn flag, which is what gives the
-// name-lookup and the watchlist their rent line for free. Included wins over
-// rentable and the two never share a line: a title the user already pays for
-// must not be offered to them for money again. Renting is offered only
-// alongside "Not on your services", so the card says the title isn't included
-// before it says what it would cost to watch. A rent search whose title has
-// no stores in this region therefore reads as the bare "Not on your
-// services" — accurate, and the price of having no per-turn flag.
-function Availability({
-  availableOn,
-  rentOn,
-  watchLink,
-}: {
-  availableOn: AgentProvider[] | null
-  rentOn: AgentProvider[] | null
-  watchLink: string | null
-}) {
-  if (availableOn === null) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        Availability unknown right now
-      </p>
-    )
-  }
-  if (availableOn.length > 0) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        Streaming on {availableOn.map((p) => p.provider_name).join(", ")}
-      </p>
-    )
-  }
-  const stores = (rentOn ?? []).map((p) => p.provider_name).join(", ")
-  return (
-    <p className="text-xs text-muted-foreground">
-      Not on your services
-      {stores && (
-        <>
-          {" · Rent or buy on "}
-          {/* No price anywhere: TMDB's watch-provider data says where a title
-              can be rented, never for how much, so any figure here would be
-              one we cannot stand behind. py-1 pads the 16px line box so the
-              link is not a hairline target; it is still an inline link in
-              running prose, not the thumb-sized target web/CLAUDE.md asks
-              for elsewhere. */}
-          {watchLink ? (
-            <a
-              href={watchLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-block py-1 text-primary underline underline-offset-4"
-            >
-              {stores}
-            </a>
-          ) : (
-            stores
-          )}
-        </>
-      )}
-    </p>
-  )
-}
-
-// The MVP's main visual component, shared with the watchlist
-// view. Meant to sit in a horizontal snap-scroll row (see chat-panel.tsx),
-// which is why it has a fixed width rather than flexing to its container.
-//
-// Verdict state and its mutations live in the caller (use-verdicts.ts), not
-// here — this stays a presentational component, and the same verdict map
-// keys every card showing the same title, so a toggle on one instance is
-// reflected on every other (e.g. a title repeated by "show me more").
-export function TitleCard({
-  pick,
-  verdict,
-  pending,
-  error,
-  onSetVerdict,
-  onClearVerdict,
-}: {
+export interface TitleCardProps {
   pick: AgentPick
   verdict?: Verdict
   pending?: boolean
@@ -138,86 +86,117 @@ export function TitleCard({
     mediaType: "movie" | "tv",
     expectedVerdict: Verdict,
   ) => void
-}) {
-  const runtime = formatRuntime(pick.runtime_minutes)
+}
+
+// The MVP's main visual component, shared with "View all results" and the
+// watchlist view. Meant to sit in a horizontal snap-scroll row (see
+// chat-panel.tsx), which is why it has a fixed width rather than flexing to
+// its container; a row stretches its cards to one height, and the logo row
+// sits last so it lines up across them.
+//
+// Verdict state and its mutations live in the caller (use-verdicts.ts), not
+// here — this stays a presentational component, and the same verdict map
+// keys every card showing the same title, so a toggle on one instance is
+// reflected on every other (e.g. a title repeated by "show me more"), and on
+// the details window this card opens.
+//
+// The poster, the title and "More" each open that window, from what the card
+// already holds, with no request; not the whole card, which also holds the
+// save and rate buttons and the store link. The poster is out of the tab
+// order, since the title opens the same window, but keeps the title as its
+// label: base-ui returns focus to whichever trigger opened the window, so a
+// screen reader lands on it after a poster tap.
+export function TitleCard(props: TitleCardProps) {
+  const { pick, verdict, pending, error, onSetVerdict, onClearVerdict } = props
   const cast = pick.cast.slice(0, 3)
 
-  const saved = verdict === "want_to_watch"
-  const judgment = JUDGMENTS.find((j) => j.value === verdict)
-  // Shared by the bookmark button and the radio group below, but *not* the
-  // dropdown trigger (see its own disabled prop) — a locked judgment still
-  // blocks switching straight to a different one, or to want_to_watch, but
-  // the menu itself must stay reachable so its "Clear rating" item can fire —
-  // a locked judgment can be cleared (ARCHITECTURE.md).
-  const locked = pending || judgment != null
+  // locked disables the bookmark button and the radio group below, but *not*
+  // the dropdown trigger (see its own disabled prop): the menu must stay
+  // reachable so its "Clear rating" item can fire.
+  const { saved, judgment, locked } = verdictState(verdict, pending)
+  const [overviewRef, clamped] = useClamped(pick.overview)
+  const windowBodyRef = useRef<HTMLDivElement>(null)
 
   return (
-    <Card className="w-64 shrink-0 snap-start">
-      {pick.poster_url ? (
-        <Image
-          src={pick.poster_url}
-          alt=""
-          width={256}
-          height={384}
-          className="aspect-2/3 w-full object-cover"
-        />
-      ) : (
-        <div className="aspect-2/3 w-full bg-muted" />
-      )}
-      <CardHeader>
-        <CardTitle className="truncate">{pick.title}</CardTitle>
-        <CardAction className="flex items-center gap-1">
-          {/* The primary save control — one tap, toggles,
+    <Drawer>
+      {/* pt-0 restated: Card drops its top padding only for a poster that is
+          its first child, and this one sits inside a trigger. */}
+      <Card className="w-64 shrink-0 snap-start pt-0">
+        <DrawerTrigger
+          tabIndex={-1}
+          aria-label={pick.title}
+          className="block cursor-pointer"
+        >
+          {pick.poster_url ? (
+            <Image
+              src={pick.poster_url}
+              alt=""
+              width={256}
+              height={384}
+              className="aspect-2/3 w-full object-cover"
+            />
+          ) : (
+            <span className="block aspect-2/3 w-full bg-muted" />
+          )}
+        </DrawerTrigger>
+        <CardHeader>
+          <CardTitle className="min-w-0">
+            {/* Padded and pulled back by the same amount, so the tap target
+                grows without moving the line. */}
+            <DrawerTrigger className="-my-2.5 block w-full cursor-pointer truncate rounded-sm py-2.5 text-left outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
+              {pick.title}
+            </DrawerTrigger>
+          </CardTitle>
+          <CardAction className="flex items-center gap-1">
+            {/* The primary save control — one tap, toggles,
               saves immediately, no confirmation. Disabled once a judgment is
               locked — want_to_watch must not be silently set over a locked
               judgment, and the gateway rejects that write anyway. Unlike the
               dropdown trigger below, this stays disabled while locked: there
-              is no "clear from the bookmark" path, only via the dropdown's
-              own clear item. */}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={locked}
-            aria-label={saved ? "Remove from watchlist" : "Save to watchlist"}
-            onClick={() =>
-              saved
-                ? onClearVerdict(pick.tmdb_id, pick.media_type, "want_to_watch")
-                : onSetVerdict(pick.tmdb_id, pick.media_type, "want_to_watch")
-            }
-          >
-            {saved ? (
-              <BookmarkCheck className="size-4" />
-            ) : (
-              <Bookmark className="size-4" />
-            )}
-          </Button>
-          {/* The smaller judgment control. Disabled only by `pending`, not
+              is no "clear from the bookmark" path, only the dropdown's own
+              clear item and the details window's "Clear rating". */}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={locked}
+              aria-label={saved ? "Remove from watchlist" : "Save to watchlist"}
+              onClick={() =>
+                toggleSave(pick, verdict, onSetVerdict, onClearVerdict)
+              }
+            >
+              {saved ? (
+                <BookmarkCheck className="size-4" />
+              ) : (
+                <Bookmark className="size-4" />
+              )}
+            </Button>
+            {/* The smaller judgment control. Disabled only by `pending`, not
               `locked` — once one of the four judgments is set the menu must
               still open, so its "Clear rating" item (below) stays reachable:
               a locked judgment can be cleared (ARCHITECTURE.md). Swaps
               to that judgment's own icon so the locked state is still
               visible, not just inert. */}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={pending}
-                  aria-label={
-                    judgment ? `Rated: ${judgment.label}` : "Rate this title"
-                  }
-                >
-                  {judgment ? (
-                    <judgment.icon className="size-4" />
-                  ) : (
-                    <MoreHorizontal className="size-4" />
-                  )}
-                </Button>
-              }
-            />
-            <DropdownMenuContent align="end">
-              {/* disabled here, not just on the trigger: switching directly
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={pending}
+                    aria-label={
+                      judgment ? `Rated: ${judgment.label}` : "Rate this title"
+                    }
+                  >
+                    {judgment ? (
+                      <judgment.icon className="size-4" />
+                    ) : (
+                      <MoreHorizontal className="size-4" />
+                    )}
+                  </Button>
+                }
+              />
+              <DropdownMenuContent align="end">
+                {/* disabled here, not just on the trigger: switching directly
                   to a *different* judgment stays blocked (the gateway's
                   upsert guard still rejects it) — clearing first, below, is
                   the only path to a new judgment. Also closes the same gap
@@ -225,76 +204,89 @@ export function TitleCard({
                   open when a write locks the judgment (or a separate
                   bookmark click starts one), base-ui's MenuRadioGroup
                   disabled prop propagates to every item regardless. */}
-              <DropdownMenuRadioGroup
-                value={judgment?.value}
-                disabled={locked}
-                onValueChange={(value) =>
-                  onSetVerdict(pick.tmdb_id, pick.media_type, value as Verdict)
-                }
+                <DropdownMenuRadioGroup
+                  value={judgment?.value}
+                  disabled={locked}
+                  onValueChange={(value) =>
+                    onSetVerdict(
+                      pick.tmdb_id,
+                      pick.media_type,
+                      value as Verdict,
+                    )
+                  }
+                >
+                  {JUDGMENTS.map((j) => (
+                    <DropdownMenuRadioItem key={j.value} value={j.value}>
+                      <j.icon />
+                      {j.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                {judgment && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      disabled={pending}
+                      onClick={() =>
+                        onClearVerdict(
+                          pick.tmdb_id,
+                          pick.media_type,
+                          judgment.value,
+                        )
+                      }
+                    >
+                      <RotateCcw />
+                      Clear rating
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </CardAction>
+        </CardHeader>
+        <CardContent className="flex flex-1 flex-col gap-2">
+          <TitleFacts pick={pick} className="text-xs" />
+          {cast.length > 0 && (
+            <p className="truncate text-xs text-muted-foreground">
+              {cast.join(", ")}
+            </p>
+          )}
+          {pick.overview && (
+            <div>
+              <p
+                ref={overviewRef}
+                className="line-clamp-3 text-sm text-muted-foreground"
               >
-                {JUDGMENTS.map((j) => (
-                  <DropdownMenuRadioItem key={j.value} value={j.value}>
-                    <j.icon />
-                    {j.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-              {judgment && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    disabled={pending}
-                    onClick={() =>
-                      onClearVerdict(
-                        pick.tmdb_id,
-                        pick.media_type,
-                        judgment.value,
-                      )
-                    }
-                  >
-                    <RotateCcw />
-                    Clear rating
-                  </DropdownMenuItem>
-                </>
+                {pick.overview}
+              </p>
+              {clamped && (
+                <DrawerTrigger
+                  render={
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="h-11 px-0 sm:h-8"
+                      aria-label={`More about ${pick.title}`}
+                    />
+                  }
+                >
+                  More
+                </DrawerTrigger>
               )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {pick.year != null && <span>{pick.year}</span>}
-          {runtime && <span>{runtime}</span>}
-          {pick.genre_names.length > 0 && (
-            <span>{pick.genre_names.join(", ")}</span>
+            </div>
           )}
-          {/* TMDB gives an unrated title a 0.0 average, which would read as
-              the worst score rather than none. */}
-          {pick.vote_count > 0 && (
-            <span className="flex items-center gap-0.5">
-              <Star className="size-3 fill-current" aria-hidden />
-              {pick.vote_average.toFixed(1)}
-            </span>
-          )}
-        </div>
-        {cast.length > 0 && (
-          <p className="truncate text-xs text-muted-foreground">
-            {cast.join(", ")}
-          </p>
-        )}
-        {pick.overview && (
-          <p className="line-clamp-3 text-sm text-muted-foreground">
-            {pick.overview}
-          </p>
-        )}
-        <Availability
-          availableOn={pick.available_on}
-          rentOn={pick.rent_on}
-          watchLink={pick.watch_link}
-        />
-        {error && <p className="text-xs text-destructive">{error}</p>}
-      </CardContent>
-    </Card>
+          {error && <p className="text-xs text-destructive">{error}</p>}
+          <div className="mt-auto pt-1">
+            <CardWhereToWatch pick={pick} />
+          </div>
+        </CardContent>
+      </Card>
+      <TitleWindowContent>
+        <BrowseDialogLayout title={pick.title} bodyRef={windowBodyRef}>
+          <TitleWindow {...props} bodyRef={windowBodyRef} />
+        </BrowseDialogLayout>
+      </TitleWindowContent>
+    </Drawer>
   )
 }
 

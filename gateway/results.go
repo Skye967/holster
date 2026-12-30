@@ -16,12 +16,11 @@ import (
 
 // One page per 2s, burst 2, per caller. Sized on cost, not on the model
 // quota the guest socket's limiter protects: a page is no model call but
-// one discover, twenty uncached watch_providers and up to twenty
-// title_details — about 41 TMDB calls — plus a search for each of up to 40
-// names the agent hasn't seen, so up to about 81, on the one TMDB client
-// every chat turn shares. This caps one caller near 40 TMDB calls a second; it
-// stops a flood but does not stop one fast pager slowing everyone's turns. A
-// page does not count toward guestTurnCap.
+// one discover and twenty full_title calls — about 21 TMDB calls — plus a
+// search for each of up to 40 names the agent hasn't seen, so up to about
+// 61, on the one TMDB client every chat turn shares. This caps one caller
+// near 30 TMDB calls a second; it stops a flood but does not stop one fast
+// pager slowing everyone's turns. A page does not count toward guestTurnCap.
 var defaultPageRateLimit = rate.Every(2 * time.Second)
 
 const defaultPageRateBurst = 2

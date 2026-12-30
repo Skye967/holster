@@ -229,6 +229,7 @@ def test_capability_question_degrades_gracefully_with_uncached_provider_names() 
 def test_a_search_yields_its_intent_then_results() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})  # MOVIE_A is id 101
+    fake_tmdb.ok("/movie/101", {"id": 101, "watch/providers": {"results": {}}})
     req = _Req()
     model = scripted(search_call(keywords=["heist"]), rank_reply(101))
 
@@ -243,8 +244,7 @@ def test_a_search_yields_its_intent_then_results() -> None:
     # Enrichment reaches the outcome: genre_names is a pure
     # local lookup from MOVIE_A's genre_ids ([80] -> Crime), no TMDB call
     # needed; the other three fields come back empty because this test's
-    # FakeTMDB has no /movie/101* endpoints queued, so title_details()/
-    # watch_providers() succeed with a benign empty response — not the
+    # /movie/101 answer carries no runtime, cast or streaming rows — not the
     # None-on-failure degrade path, which test_catalog_tool.py covers
     # separately. This just confirms the fields reach the outcome.
     assert pick["genre_names"] == ["Crime"]
@@ -752,7 +752,7 @@ def test_a_search_turn_uses_the_callers_region_and_services() -> None:
     and what the card's availability is read for."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
-    fake_tmdb.ok("/movie/101/watch/providers", _BY_REGION)
+    fake_tmdb.ok("/movie/101", {"id": 101, "watch/providers": _BY_REGION})
     req = _Req(message="a heist movie", watch_region="GB", watch_providers=[337, 350])
 
     events = asyncio.run(
@@ -768,11 +768,12 @@ def test_a_search_turn_uses_the_callers_region_and_services() -> None:
 
 def test_a_lookup_turn_uses_the_callers_region_and_services() -> None:
     """No lookup request carries either: /search/multi takes no region, and
-    /watch/providers answers every country. The card is where they show, read
-    from the caller's country and filtered to the caller's services."""
+    the details call's streaming part answers every country. The card is where
+    they show, read from the caller's country and filtered to the caller's
+    services."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/search/multi", {"results": [raw_named(101, "Heat", 8658)]})
-    fake_tmdb.ok("/movie/101/watch/providers", _BY_REGION)
+    fake_tmdb.ok("/movie/101", {"id": 101, "watch/providers": _BY_REGION})
     req = _Req(message="is Heat on Disney?", watch_region="GB", watch_providers=[337])
 
     events = asyncio.run(

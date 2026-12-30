@@ -1472,7 +1472,7 @@ func interpretingLine(intent agentIntent, providerNames []string) string {
 	// First, and a clause rather than part of the subject: glued to the noun
 	// it runs into the year clause below — "movies to rent from 1990-1999"
 	// reads as renting from the 1990s. "or buy" because the query is
-	// rent|buy and the cards say "Rent or buy on", so a user who said they
+	// rent|buy and the cards say "Rent or buy", so a user who said they
 	// would buy something is not told their request was read as renting.
 	if renting {
 		clauses = append(clauses, "to rent or buy")
@@ -1745,30 +1745,33 @@ type agentPick struct {
 	GenreNames     []string `json:"genre_names"`
 	RuntimeMinutes *int     `json:"runtime_minutes"`
 	Cast           []string `json:"cast"`
-	// nil (JSON null) when the agent's availability check itself failed —
-	// distinct from a non-nil empty slice, which means TMDB confirms this
-	// title streams on none of the caller's services. No `omitempty`: both
-	// states must reach the browser distinguishably, and Go's JSON codec
-	// already round-trips null<->nil and []<->non-nil-empty correctly for a
-	// plain slice, so no extra type (e.g. a pointer) is needed here.
+	// nil (JSON null) when where the title streams could not be read (a failed
+	// details call, a page TMDB no longer has, an unreadable streaming part;
+	// agent/chat.py lists them) — distinct from a non-nil empty slice, which
+	// means TMDB confirms this title streams on none of the caller's services.
+	// No `omitempty`: both states must reach the browser distinguishably, and
+	// Go's JSON codec already round-trips null<->nil and []<->non-nil-empty
+	// correctly for a plain slice, so no extra type (e.g. a pointer) is needed
+	// here.
 	AvailableOn []agentProvider `json:"available_on"`
-	// Where the title can be paid for per view — rent and buy merged, capped
-	// by the agent. nil (JSON null) on the same failed availability check that
-	// nils AvailableOn, and no `omitempty` for the same reason. Unlike
-	// AvailableOn this is not cut to the caller's subscriptions: it names
-	// stores they would pay per title at, not services they pay for monthly.
+	// Where the title can be paid for per view — rent and buy merged, capped by
+	// the agent. nil (JSON null) whenever AvailableOn is, and no `omitempty` for
+	// the same reason. Unlike AvailableOn this is not cut to the caller's
+	// subscriptions: it names stores they would pay per title at, not services
+	// they pay for monthly.
 	RentOn []agentProvider `json:"rent_on"`
-	// TMDB's own watch page for the title in this region, which is what the
-	// rent store names link to. nil on that same failed check, and also when
-	// TMDB gave no usable page. No `omitempty`: it would drop the key for a
+	// TMDB's own watch page for the title in this region, which a card's "Rent
+	// or buy" and its store logos link to. nil whenever AvailableOn is, and also
+	// when TMDB gave no usable page. No `omitempty`: it would drop the key for a
 	// nil pointer, and web/src/lib/chat-socket.ts's AgentPick declares
 	// watch_link as a required `string | null`.
 	WatchLink *string `json:"watch_link"`
 	// A show's number of seasons and TMDB's status for it ("Returning
-	// Series", "Ended"), on a watchlist row or a title's details only. nil,
-	// and so absent, on a movie, on an unavailable row and on every /chat
-	// pick. `omitempty`, not null, because web/src/lib/chat-socket.ts's
-	// AgentPick declares both optional (`seasons?: number`).
+	// Series", "Ended"). nil, and so absent, on a movie, on an unavailable
+	// row, on a show whose details call failed and on one whose facts alone
+	// could not be read. `omitempty`, not null, because
+	// web/src/lib/chat-socket.ts's AgentPick declares both optional
+	// (`seasons?: number`).
 	Seasons *int    `json:"seasons,omitempty"`
 	Status  *string `json:"status,omitempty"`
 	// True only for a watchlist row or a title's details whose TMDB lookup

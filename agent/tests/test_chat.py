@@ -475,7 +475,12 @@ _PICK = {
     "available_on": [],
     "rent_on": [],
     "watch_link": None,
+    "seasons": None,
+    "status": None,
 }
+# The one details call each pick makes, answered with no runtime, cast or
+# streaming rows.
+_DETAILS = {"id": 101, "watch/providers": {"results": {}}}
 _INTENT = {
     "media_type": "movie",
     "keywords": [],
@@ -495,6 +500,7 @@ _INTENT = {
 
 
 def _wire_turn(model: ScriptedChatModel, fake_tmdb: FakeTMDB) -> list[dict[str, Any]]:
+    fake_tmdb.ok("/movie/101", _DETAILS)
     req = ChatRequest(message="a heist movie", watch_region="US", watch_providers=[8])
     return asyncio.run(_collect(req, fake_tmdb.client(), model))
 

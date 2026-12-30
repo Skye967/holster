@@ -243,22 +243,25 @@ it; any other page is fetched and not kept. The cache lives in the agent's proce
 which runs one worker (`agent/main.py`'s `uvicorn.run`); a second worker would keep a
 cache of its own.
 
-**The title cache.** `POST /titles`, which the watchlist and a title's details both call,
-asks TMDB once per title (`TMDBClient.full_title()`: details, cast and where it streams
-in one call). `TitleCache` keeps that answer for `TITLE_TTL`, 6 hours, keyed on media
-type, id and region, and shared by every caller. The caller's services are applied after
-the cache, so ticking one shows at once; where a title streams, and its rating, can be up
-to 6 hours old. A failed call, or an answer whose streaming part could not be read, is
-not kept, so the next visit asks again. Until then a failed title shows as one that could
-not be loaded and an unreadable streaming part as "availability unknown"; neither reads
-as on none of the caller's services. A list's new titles wait in one queue for every
-caller, sent at `WATCHLIST_CALLS_PER_SECOND` (about 25 a second). Every list's first new
-title goes before any list's second, so a short list is not held behind a long one, even
-when it shares a title the long one is still waiting on. Chat and Browse's other calls do
-not wait in it, and neither does a request for one title, the details window. Queued
-fetches run on after the gateway gives up at `watchlistTimeout`, and a visit that repeats
-one joins it. Like the row cache it lives in the one worker's process; a second worker would
-keep its own and run a second queue.
+**The title cache.** `POST /titles`, which the watchlist and a title's details both
+call, asks TMDB once per title (`TMDBClient.full_title()`: details, cast and where it
+streams in one call). `TitleCache` keeps that answer for `TITLE_TTL`, 6 hours, keyed on
+media type, id and region, and shared by every caller. The caller's services are applied
+after the cache, so ticking one shows at once; where a title streams, and its rating,
+can be up to 6 hours old. A failed call, or an answer whose runtime, cast or streaming
+part could not be read, is not kept, so the next visit asks again. Until then a failed
+title shows as one that could not be loaded and an unreadable streaming part as
+"availability unknown"; neither reads as on none of the caller's services. A list's new
+titles wait in one queue for every caller, sent at `WATCHLIST_CALLS_PER_SECOND` (about
+25 a second). Every list's first new title goes before any list's second, so a short
+list is not held behind a long one, even when it shares a title the long one is still
+waiting on. Chat and Browse's other calls do not wait in it, and neither does Browse's
+request for one title when a card's details window opens; a chat card's window makes no
+request. A chat pick, and each title on a page of "View all results", makes the same one
+call, outside the cache and the queue. Queued fetches run on after the gateway gives up
+at `watchlistTimeout`, and a visit that repeats one joins it. Like the row cache it
+lives in the one worker's process; a second worker would keep its own and run a second
+queue.
 
 **Routes at each layer.**
 

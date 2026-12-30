@@ -603,8 +603,8 @@ def discover_kwargs(
     what "where can I rent this" asks. Renting is never a rung either — the
     ladder widens a subscription query but never converts it into a rent one.
     The card is separate: it offers rentals when it has stores to name and the
-    title is confirmed on none of the caller's services
-    (web/src/components/chat/title-card.tsx).
+    title is confirmed on none of the caller's services (whereToWatch in
+    web/src/lib/title-facts.ts).
 
     ``relaxed`` is read as a set, so a repeated or reordered value reads the
     same; a recent search's window is the widest step it records."""
@@ -942,7 +942,7 @@ async def _safe[T](coro: Awaitable[T], *, tmdb_id: int, what: str) -> T | None:
     different severity — same split agent/chat.py's _error_reason makes
     between an expected "try later" and an internal bug worth a traceback.
     What None means to the caller is theirs to interpret — see
-    _safe_details/_safe_availability below."""
+    _safe_full_title and _safe_title_with_details below."""
     try:
         return await coro
     except TMDBUnavailable:
@@ -953,34 +953,24 @@ async def _safe[T](coro: Awaitable[T], *, tmdb_id: int, what: str) -> T | None:
         return None
 
 
-async def _safe_details(client: TMDBClient, title: Title) -> TitleDetails | None:
-    """title_details(), degraded — missing runtime/cast just means a card
-    shows less, never a false claim, so a plain None on failure is enough."""
-    return await _safe(
-        client.title_details(media_type=title["media_type"], tmdb_id=title["tmdb_id"]),
-        tmdb_id=title["tmdb_id"],
-        what="title_details",
-    )
-
-
-async def _safe_availability(
+async def _safe_full_title(
     client: TMDBClient, media_type: MediaType, tmdb_id: int, watch_region: str
-) -> WatchAvailability | None:
-    """watch_providers(), degraded to None — not an empty result.
-    watch_providers() already returns empty arrays, not an error, for a
-    title genuinely unavailable in the region, so a failed check must stay
-    distinct from that — see _enrich_pick for why the distinction matters."""
+) -> FullTitle | None:
+    """full_title(), degraded to None, which a card reads as "availability
+    unknown", never "on none of your services". A pick keeps its search's own
+    fields even then (_enrich_pick); a watchlist title shows as one that could
+    not be loaded (_known_title_card)."""
     return await _safe(
-        client.watch_providers(
+        client.full_title(
             media_type=media_type, tmdb_id=tmdb_id, watch_region=watch_region
         ),
         tmdb_id=tmdb_id,
-        what="watch_providers",
+        what="full_title",
     )
 
 
-# How many rental stores a card names. Three, a readable few, with the watch
-# page those names link to carrying the rest, when TMDB gave one. Capped by the
+# How many rental stores a card shows. Three, a readable few, with the watch
+# page they link to carrying the rest, when TMDB gave one. Capped by the
 # producer, the way CAST_LIMIT is capped in tmdb.py, rather than left to the
 # caller.
 RENT_STORE_LIMIT = 3
@@ -997,11 +987,11 @@ def _rentable(availability: WatchAvailability) -> list[Provider]:
     Entries with no usable name are dropped before the cap, not after — the
     same order tmdb.py's _trim_details uses for cast, and for the same reason:
     one would otherwise spend a slot and shrink the list below what a named
-    store further down could have filled. available_on keeps a nameless row
-    instead: these names are a link's text, so a blank one leaves an anchor
-    with nothing to read, where a blank streaming name costs a stray separator
-    in prose — and dropping a nameless flatrate row would make the card read
-    "Not on your services" for a title the caller streams.
+    store further down could have filled. A store's name is what its logo is
+    read and hovered as, and what shows when it has no logo. available_on
+    keeps a nameless row instead: dropping it would make the card read "Not
+    on your services" for a title the caller streams, so the card names it as
+    best it can (ProviderLogo in web/src/components/chat/where-to-watch.tsx).
     """
     seen: set[int] = set()
     stores: list[Provider] = []
@@ -1014,36 +1004,41 @@ def _rentable(availability: WatchAvailability) -> list[Provider]:
 
 
 def _merge_enrichment(
-    title: Title,
-    details: TitleDetails | None,
-    availability: WatchAvailability | None,
-    wanted: set[int],
+    title: Title, answer: FullTitle | None, wanted: set[int]
 ) -> dict[str, Any]:
-    """The dict-merge step shared by _enrich_pick (discover()'s picks) and
+    """The dict-merge step shared by _enrich_pick (a search's picks) and
     _known_title_card (a watchlist's already-known ids) — same fields and
-    the same None-vs-[] rule either way.
+    the same None-vs-[] rule either way. title is passed apart from answer
+    because a pick keeps its search's own fields (see _enrich_pick).
 
     available_on is filtered to `wanted` (the caller's own subscriptions)
     here, not upstream. discover()'s own provider filter is OR-joined, so it
     only guarantees a title is on *at least one* ticked service, and
-    watch_providers() then returns every flatrate provider the title has; a
+    full_title() then returns every flatrate provider the title has; a
     rent query passes no provider list at all. This filter is what makes
-    "Streaming on" name only services the caller has, on every path.
+    a card's streaming logos name only services the caller has, on every
+    path.
 
     rent_on is deliberately *not* filtered to `wanted`, which is why that
     claim is about available_on and not about the card as a whole: `wanted`
     is what the user subscribes to, and a rental store is where they would
-    pay per title instead, so filtering would empty the rent line for
-    everyone. What keeps the two apart on screen is that a card shows one or
-    the other, never both (web/src/components/chat/title-card.tsx).
+    pay per title instead, so filtering would leave no store to offer
+    anyone. What keeps the two apart on screen is that a card shows one or
+    the other, never both (whereToWatch in web/src/lib/title-facts.ts).
 
     available_on and rent_on are set by one conditional, so they are None
-    together and only together: a failed check (see _safe_availability), never
-    a confirmed absence. watch_link is not
+    together and only together: a failed call (_safe_full_title) or an
+    unreadable streaming part (FullTitle's availability), never a confirmed
+    absence. watch_link is not
     part of that pairing: a successful check carries no link when TMDB has no
     watch page for the region, or when the one it gave failed tmdb.py's
     scheme check.
     """
+    if answer is None:
+        details = availability = seasons = status = None
+    else:
+        details, availability = answer["details"], answer["availability"]
+        seasons, status = answer["seasons"], answer["status"]
     # None branch first: mypy resolves the chained partial None against the
     # concrete types below, but not the other way round.
     if availability is None:
@@ -1062,6 +1057,8 @@ def _merge_enrichment(
         "available_on": available_on,
         "rent_on": rent_on,
         "watch_link": watch_link,
+        "seasons": seasons,
+        "status": status,
     }
 
 
@@ -1071,26 +1068,26 @@ async def _enrich_pick(
     wanted: set[int],
     title: Title,
 ) -> dict[str, Any]:
-    """One shown pick's runtime/cast/genre-names/availability, fetched
-    concurrently, then merged by _merge_enrichment.
+    """One shown pick's runtime, cast, show facts and availability, from one
+    full_title() call, merged by _merge_enrichment onto the search's Title.
 
-    Plain asyncio.gather, not gather_all: these two calls return different
-    types (TitleDetails | None, WatchAvailability | None) that gather_all's
-    single TypeVar can't unify; _safe already narrows both calls' exception
-    surface to TMDBError, so gather_all's sibling-task protection has little
-    left to guard here."""
-    details, availability = await asyncio.gather(
-        _safe_details(client, title),
-        _safe_availability(client, title["media_type"], title["tmdb_id"], watch_region),
+    The search's Title, not the one full_title() returns: it is already in
+    hand, so a failed call costs the card its runtime, cast, show facts and
+    availability ("availability unknown"), never its name. A failed call
+    includes a page TMDB no longer has and one whose title part is
+    unreadable; a part full_title() degrades in place costs only that part.
+    Not kept in TitleCache, which serves /titles alone."""
+    answer = await _safe_full_title(
+        client, title["media_type"], title["tmdb_id"], watch_region
     )
-    return _merge_enrichment(title, details, availability, wanted)
+    return _merge_enrichment(title, answer, wanted)
 
 
 async def _safe_title_with_details(
     client: TMDBClient, media_type: MediaType, tmdb_id: int
 ) -> tuple[Title, TitleDetails] | None:
     """title_with_details(), degraded to None on TMDBError — same _safe
-    ethos as _safe_details/_safe_availability. A clean 404 and a transient
+    ethos as _safe_full_title. A clean 404 and a transient
     TMDBError/TMDBUnavailable both collapse to this same None, which
     _one_taste_line reads as "drop this line": a taste hint is a nudge."""
     return await _safe(
@@ -1136,14 +1133,7 @@ def _known_title_card(
             "media_type": ref.media_type,
             **_UNAVAILABLE_PLACEHOLDER,
         }
-    return {
-        **_merge_enrichment(
-            answer["title"], answer["details"], answer["availability"], wanted
-        ),
-        "seasons": answer["seasons"],
-        "status": answer["status"],
-        "unavailable": False,
-    }
+    return {**_merge_enrichment(answer["title"], answer, wanted), "unavailable": False}
 
 
 # Ceiling on how many titles one name lookup shows. A name is often several
@@ -1299,17 +1289,18 @@ async def lookup_title(
       as "nothing matched", which is a different claim. Availability is
       applied downstream instead, by _enrich_pick's own filter, so an
       unavailable title comes back as a real card whose available_on is empty
-      — which the UI renders as "Not on your services", followed by where it
-      can be rented when rent_on has anything. That filter is still the only
-      thing deciding what available_on may name.
+      — which the UI renders as where it can be rented when rent_on has
+      anything, and as "Not on your services" when not (whereToWatch in
+      web/src/lib/title-facts.ts). That filter is still the only thing
+      deciding what available_on may name.
     - **No verdict exclusion.** A search drops candidates the user has already
       judged, because a recommendation should not repeat them. A question
       about a named title is not a recommendation — "is Heat on my services"
       deserves an answer whether or not Heat is already marked seen.
 
-    _enrich_pick, not the watchlist's TMDBClient.full_title(): the Title is
-    already in hand from the search, so a failed details call costs runtime
-    and cast, never the name. The watchlist's _UNAVAILABLE_PLACEHOLDER would
+    _enrich_pick, not the watchlist's _known_title_card: the Title is
+    already in hand from the search, so a failed call costs runtime, cast and
+    availability, never the name. The watchlist's _UNAVAILABLE_PLACEHOLDER would
     blank the card instead, and both gateway/chat.go's agentPick and
     web/src/lib/chat-socket.ts's AgentPick document `unavailable` as absent on
     every /chat pick.
@@ -1405,11 +1396,12 @@ class TitleCache:
     shape this follows. An entry's age is read from the ``now`` the caller
     passes, so a queued answer counts its age from the request that asked.
 
-    An answer is kept only when it was read whole: a failed call (None) and
-    an answer whose availability could not be read are returned but not
-    kept, so the next visit asks again rather than serving a failure for
-    hours. A title TMDB no longer has is asked about again on every visit:
-    _safe returns the same None for it as for a failure.
+    An answer is kept only when it was read whole enough (put): a failed
+    call (None) and an answer whose runtime, cast or availability could not
+    be read are returned but not kept, so the next visit asks again rather
+    than serving a failure for hours. A title TMDB no longer has is asked
+    about again on every visit: full_title() returns the same None for it as
+    _safe does for a failure.
 
     The queue is one for every caller, at one rate, but it is not first come
     first served. Each fetch waits at a place, its position among its own
@@ -1450,8 +1442,15 @@ class TitleCache:
         return answer
 
     def put(self, key: _TitleKey, now: datetime, answer: FullTitle | None) -> None:
-        """Keep an answer that was read whole; drop anything less."""
-        if answer is not None and answer["availability"] is not None:
+        """Keep an answer whose runtime, cast and streaming part were read;
+        drop anything less, so the next visit asks again. An unreadable
+        season count or status is kept: it reads as a show with no count,
+        not as a wrong one."""
+        if (
+            answer is not None
+            and answer["details"] is not None
+            and answer["availability"] is not None
+        ):
             _remember(self._answers, key, (now, answer), TITLE_CACHE_MAX_ENTRIES)
 
     async def queued(
@@ -1583,14 +1582,8 @@ async def enrich_watchlist(
         if answer is None:
 
             def fetch() -> Awaitable[FullTitle | None]:
-                return _safe(
-                    client.full_title(
-                        media_type=ref.media_type,
-                        tmdb_id=ref.tmdb_id,
-                        watch_region=watch_region,
-                    ),
-                    tmdb_id=ref.tmdb_id,
-                    what="full_title",
+                return _safe_full_title(
+                    client, ref.media_type, ref.tmdb_id, watch_region
                 )
 
             if queue:
@@ -2277,7 +2270,7 @@ async def finish_search(
     # against — that is what keeps this lookup total.
     by_id = {c["tmdb_id"]: c for c in candidates}
     # Enrichment only runs for these final, already-limited picks — never for
-    # every candidate — and each pick's two TMDB calls run concurrently with
+    # every candidate — and each pick's one TMDB call runs concurrently with
     # every other pick's. gather_all, not plain asyncio.gather: matches this
     # codebase's existing convention for a homogeneous concurrent fan-out
     # (tmdb.py's own docstring on why — a bug in one pick's enrichment must

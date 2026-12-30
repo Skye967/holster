@@ -1,12 +1,12 @@
 import { Bookmark, Check, Star } from "lucide-react"
 import Image from "next/image"
 
-import { BrowseDialogContent } from "@/components/browse/browse-dialog"
+import { TitleWindowContent } from "@/components/browse/browse-dialog"
 import {
   TitleDetails,
   type TitleDetailsProps,
 } from "@/components/browse/title-details"
-import { Dialog, DialogTrigger } from "@/components/ui/dialog"
+import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { verdictKey, type Verdict } from "@/lib/verdicts"
 
@@ -29,9 +29,10 @@ function Mark({ verdict }: { verdict?: Verdict }) {
 
 // A browse card: what a row's one search returned, with none of the
 // per-title details a TitleCard needs; the whole card is a button that opens
-// those. As wide as its container, which should be about the 140px given to
-// `sizes`. It holds its own dialog so that, inside "See all", base-ui nests the
-// two: Esc closes one at a time, and focus comes back to the card.
+// the details window, which fetches those. As wide as its container, which
+// should be about the 140px given to `sizes`. It holds its own window so that,
+// inside "See all", base-ui nests the two: Esc closes one at a time, and focus
+// comes back to the card.
 export function PosterCard({
   eager = false,
   ...details
@@ -40,8 +41,8 @@ export function PosterCard({
 }) {
   const { card, verdicts } = details
   return (
-    <Dialog>
-      <DialogTrigger className="group relative block w-full cursor-pointer text-left outline-none">
+    <Drawer>
+      <DrawerTrigger className="group relative block w-full cursor-pointer text-left outline-none">
         <Image
           src={card.poster_url}
           alt=""
@@ -71,11 +72,11 @@ export function PosterCard({
           )}
         </span>
         <Mark verdict={verdicts[verdictKey(card.tmdb_id, card.media_type)]} />
-      </DialogTrigger>
-      <BrowseDialogContent className="sm:h-[min(46rem,90vh)]">
+      </DrawerTrigger>
+      <TitleWindowContent>
         <TitleDetails {...details} />
-      </BrowseDialogContent>
-    </Dialog>
+      </TitleWindowContent>
+    </Drawer>
   )
 }
 

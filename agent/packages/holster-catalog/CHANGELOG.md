@@ -5,6 +5,29 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.16.0 - 2026-12-28
+
+### Added
+
+- `seasons` and `status` on every pick, `Results.picks` and what `results_page`
+  returns: a show's number of seasons and TMDB's status for it, null for a movie.
+
+### Changed
+
+- A pick's runtime, cast, show facts and availability come from one
+  `TMDBClient.full_title()` call, where they took up to two. A failed call now
+  costs the pick its availability along with its runtime and cast; it keeps its
+  name. A pick whose page TMDB no longer has reads as availability unknown,
+  where it read as on none of the caller's services.
+- `FullTitle.details` is null when the runtime or cast can't be read, and the
+  rest of the answer is kept, for a pick and for what `enrich_watchlist`
+  returns alike. `TitleCache` does not keep such an answer.
+
+### Removed
+
+- `TMDBClient.title_details()` and `TMDBClient.watch_providers()`, which nothing
+  calls any more, and the runtime and cast cache behind `title_details()`.
+
 ## 0.15.0 - 2026-12-28
 
 ### Added
