@@ -1,5 +1,6 @@
 "use client"
 
+import { User } from "lucide-react"
 import { Archivo } from "next/font/google"
 import Image from "next/image"
 import Link from "next/link"
@@ -75,6 +76,10 @@ const MUTED_COPY = "max-w-[34em] text-muted-foreground"
 const BUBBLE =
   "mb-5 ml-auto w-fit max-w-[85%] rounded-[18px_18px_4px_18px] bg-muted px-4 py-2.5"
 const CAPTION = "mt-2.5 block truncate text-[15px] leading-tight font-medium"
+// Not for a Button: its outline-none would hide this, so "Log in" at the top
+// colors its focus ring instead.
+const FOCUS =
+  "focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-white"
 
 // Shown twice, under the headline and at the bottom. With services picked,
 // both buttons open /onboarding with them ticked; a new account gets there
@@ -144,7 +149,8 @@ function ServiceSwitches({
               aria-pressed={on}
               onClick={() => onToggle(s.provider_id)}
               className={cn(
-                "size-11 cursor-pointer rounded-xl outline-2 outline-offset-2 transition-opacity focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-white motion-reduce:transition-none sm:size-14 sm:rounded-[14px]",
+                "size-11 cursor-pointer rounded-xl outline-2 outline-offset-2 transition-opacity motion-reduce:transition-none sm:size-14 sm:rounded-[14px]",
+                FOCUS,
                 on
                   ? "outline-landing"
                   : "ring-1 ring-white/30 outline-transparent",
@@ -279,7 +285,8 @@ function AskQuestions({
           aria-pressed={asked === i}
           onClick={() => onAsk(i)}
           className={cn(
-            "min-h-16 cursor-pointer border-t py-3.5 text-left text-xl leading-snug font-medium hover:text-foreground focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-white",
+            "min-h-16 cursor-pointer border-t py-3.5 text-left text-xl leading-snug font-medium hover:text-foreground",
+            FOCUS,
             asked === i
               ? "border-landing text-foreground"
               : "text-muted-foreground",
@@ -445,8 +452,8 @@ export function Landing({ data }: { data: Promise<LandingData> }) {
         "dark relative flex flex-1 flex-col bg-background text-[17px] leading-relaxed text-foreground scheme-dark",
       )}
     >
-      {/* Over the hero rather than above it, so the poster wall runs up
-          behind it to the top of the page, and outside <main>. */}
+      {/* Over the hero rather than above it, so the poster wall can run up to
+          the top of the page, and outside <main>. */}
       <header
         className={cn(
           WIDTH,
@@ -457,9 +464,9 @@ export function Landing({ data }: { data: Promise<LandingData> }) {
         <Button
           render={<Link href="/sign-in" />}
           nativeButton={false}
-          variant="ghost"
-          className="h-11 bg-background/90 px-4.5 text-base font-medium"
+          className="h-11 gap-2 border-white/28 bg-white/14 px-4.5 text-base font-semibold text-foreground hover:bg-white hover:text-background focus-visible:ring-white"
         >
+          <User className="size-5" aria-hidden="true" />
           Log in
         </Button>
       </header>
@@ -472,7 +479,7 @@ export function Landing({ data }: { data: Promise<LandingData> }) {
               "grid items-center gap-10 pt-6 lg:min-h-200 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] lg:gap-16 lg:pt-0",
             )}
           >
-            <div className="flex flex-col gap-7">
+            <div className="z-1 flex flex-col gap-7">
               <h1 className={display("text-[clamp(36px,4.5vw,64px)]")}>
                 {HEADLINE}
               </h1>
@@ -486,6 +493,13 @@ export function Landing({ data }: { data: Promise<LandingData> }) {
               <PosterWall data={data} picks={picks} />
             </Suspense>
           </section>
+          {/* Keeps the header on plain black where the wall runs behind it.
+              The text column's z-1 keeps the headline above this. Below lg the
+              wall is under the switches, so there is nothing to fade. */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 hidden h-52.5 bg-linear-to-b from-background from-38% to-transparent lg:block"
+          />
         </div>
         <section className={cn(WIDTH, SECTION)}>
           <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
@@ -580,7 +594,21 @@ export function Landing({ data }: { data: Promise<LandingData> }) {
             )}
           >
             <h2 className={H2}>Find something for tonight.</h2>
-            <CallToAction picks={picks} />
+            <div className="flex flex-col items-start gap-3">
+              <CallToAction picks={picks} />
+              <p className="text-muted-foreground">
+                Already have an account?{" "}
+                <Link
+                  href="/sign-in"
+                  className={cn(
+                    "inline-flex h-11 items-center text-foreground underline underline-offset-4",
+                    FOCUS,
+                  )}
+                >
+                  Log in
+                </Link>
+              </p>
+            </div>
           </div>
         </section>
       </main>
