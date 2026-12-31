@@ -1,7 +1,11 @@
 import Image from "next/image"
 
 import type { AgentPick, AgentProvider } from "@/lib/chat-socket"
-import { CARD_LOGO_LIMIT, whereToWatch } from "@/lib/title-facts"
+import {
+  CARD_LOGO_LIMIT,
+  POSTER_LOGO_LIMIT,
+  whereToWatch,
+} from "@/lib/title-facts"
 import { cn } from "@/lib/utils"
 
 const UNKNOWN_TEXT = "Availability unknown right now"
@@ -10,6 +14,8 @@ const UNNAMED_TEXT = "Streaming service"
 
 // A service's logo, a 24px rounded square, in both the card and the details
 // window, so a logo the card already loaded costs the window no request.
+// `small` draws it at 20px for the watchlist's cards, from the same 24px
+// image for the same reason.
 // Alone, the name is the logo's alt text, for screen readers, and its title,
 // shown on hover; a service with no logo shows its name instead, shortened
 // to fit the card with the whole name on hover. `named` puts the name beside
@@ -19,9 +25,11 @@ const UNNAMED_TEXT = "Streaming service"
 function ProviderLogo({
   provider,
   named = false,
+  small = false,
 }: {
   provider: AgentProvider
   named?: boolean
+  small?: boolean
 }) {
   const name = provider.provider_name.trim() || UNNAMED_TEXT
   const logo = provider.logo_url ? (
@@ -31,7 +39,10 @@ function ProviderLogo({
       title={named ? undefined : name}
       width={24}
       height={24}
-      className="size-6 shrink-0 rounded-md object-cover"
+      className={cn(
+        "shrink-0 object-cover",
+        small ? "size-5 rounded-sm" : "size-6 rounded-md",
+      )}
     />
   ) : null
   if (named) {
@@ -46,7 +57,12 @@ function ProviderLogo({
     logo ?? (
       <span
         title={name}
-        className="block h-6 min-w-0 truncate rounded-md bg-muted px-1.5 text-xs leading-6"
+        className={cn(
+          "block min-w-0 truncate bg-muted text-xs",
+          small
+            ? "h-5 rounded-sm px-1 leading-5"
+            : "h-6 rounded-md px-1.5 leading-6",
+        )}
       >
         {name}
       </span>
@@ -84,6 +100,39 @@ function RentLink({
   )
 }
 
+// The logos of the services a title streams on, then "+2" for the rest: a
+// chat card's list items, or a watchlist card's spans, since that card is a
+// button, which holds only inline content.
+function StreamingLogos({
+  shown,
+  more,
+  small = false,
+  item: Item,
+}: {
+  shown: AgentProvider[]
+  more: number
+  small?: boolean
+  item: "li" | "span"
+}) {
+  return (
+    <>
+      {/* Keys carry the position: nothing dedupes the streaming list, and
+          TMDB doesn't promise a service appears once. */}
+      {shown.map((p, i) => (
+        <Item key={`${p.provider_id}-${i}`} className="min-w-0">
+          <ProviderLogo provider={p} small={small} />
+        </Item>
+      ))}
+      {more > 0 && (
+        <Item className="shrink-0 text-xs text-muted-foreground">
+          <span aria-hidden>+{more}</span>
+          <span className="sr-only">and {more} more</span>
+        </Item>
+      )}
+    </>
+  )
+}
+
 // A chat card's bottom row: logos alone, up to CARD_LOGO_LIMIT, then "+2".
 // At least the logos' height, so a row of cards lines up whichever line each
 // one shows, and on one line: a logo-less name chip shrinks rather than
@@ -114,22 +163,44 @@ export function CardWhereToWatch({ pick }: { pick: AgentPick }) {
           aria-label="On your services"
           className="flex h-6 items-center gap-1.5"
         >
-          {/* Keys carry the position: nothing dedupes the streaming list,
-              and TMDB doesn't promise a service appears once. */}
-          {where.shown.map((p, i) => (
-            <li key={`${p.provider_id}-${i}`} className="min-w-0">
-              <ProviderLogo provider={p} />
-            </li>
-          ))}
-          {where.more > 0 && (
-            <li className="shrink-0 text-xs text-muted-foreground">
-              <span aria-hidden>+{where.more}</span>
-              <span className="sr-only">and {where.more} more</span>
-            </li>
-          )}
+          <StreamingLogos shown={where.shown} more={where.more} item="li" />
         </ul>
       )
   }
+}
+
+// The space PosterWhereToWatch takes, which WatchlistCardSkeleton keeps blank
+// so a placeholder is as tall as a card.
+export const POSTER_LOGO_ROW_CLASS = "mt-1.5 h-5"
+
+// A watchlist card's bottom row, inside the card's button: logos of the
+// user's services the title streams on, up to POSTER_LOGO_LIMIT, then "+2".
+// Spans, not a list, since a button holds only inline content. Blank for any
+// other answer, which the details window spells out, but always the logos'
+// height, so the cards in a row stay one height. The logos are read as part of the card button's
+// name, so a hidden "On your services:" says what they are.
+export function PosterWhereToWatch({ pick }: { pick: AgentPick }) {
+  const where = whereToWatch(pick, POSTER_LOGO_LIMIT)
+  return (
+    <span
+      className={cn(
+        POSTER_LOGO_ROW_CLASS,
+        "flex min-w-0 items-center gap-1 overflow-hidden",
+      )}
+    >
+      {where.kind === "streaming" && (
+        <>
+          <span className="sr-only">On your services:</span>
+          <StreamingLogos
+            shown={where.shown}
+            more={where.more}
+            small
+            item="span"
+          />
+        </>
+      )}
+    </span>
+  )
 }
 
 function NamedProviders({ providers }: { providers: AgentProvider[] }) {

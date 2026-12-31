@@ -1,0 +1,185 @@
+"use client"
+
+import { ChevronLeft, ChevronRight } from "lucide-react"
+import { useEffect, useId, useRef, useState } from "react"
+
+import { PosterCardSkeleton } from "@/components/browse/poster-card"
+import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+
+// Shared by the cards and their placeholders, so one replaces the other in
+// place. The negative margin and equal padding run the row to the page's
+// edges (the p-6 of browse/page.tsx and watchlist/page.tsx); scroll-px-6 keeps
+// snapping inside them. The same trick up and down leaves room for a card's
+// focus ring, which the scrolling list would otherwise cut off.
+const TRACK_CLASS = "-mx-6 -my-1 flex gap-3 px-6 py-1"
+const ITEM_CLASS = "w-35 shrink-0"
+
+// The poster grid of the watchlist and of a See-all window. Three columns on a
+// phone; from sm, as many as fit at a row card's width (ITEM_CLASS's w-35).
+export const POSTER_GRID_CLASS =
+  "grid grid-cols-3 gap-3 sm:grid-cols-[repeat(auto-fill,8.75rem)] sm:justify-between"
+
+export function RowPlaceholder() {
+  return (
+    <div aria-hidden className={`${TRACK_CLASS} overflow-hidden`}>
+      {Array.from({ length: 12 }).map((_, i) => (
+        <div key={i} className={ITEM_CLASS}>
+          <PosterCardSkeleton />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// One card's place in a CardRow.
+export function RowItem({ children }: { children: React.ReactNode }) {
+  return <li className={`${ITEM_CLASS} snap-start`}>{children}</li>
+}
+
+// A heading over a row of cards that scrolls sideways, with arrows for a
+// mouse when the cards don't fit. children are RowItems; loading shows placeholders in their place.
+// aside sits at the heading's end.
+export function CardRow({
+  heading,
+  aside,
+  sectionRef,
+  loading = false,
+  children,
+}: {
+  heading: string
+  aside?: React.ReactNode
+  sectionRef?: React.Ref<HTMLElement>
+  loading?: boolean
+  children?: React.ReactNode
+}) {
+  // Whether a mouse is over the row, which shows the arrows. Not CSS hover: a
+  // tap sets that too, before the browser picks what was tapped, so on a
+  // laptop with a touch screen the arrow would take a tap meant for the card
+  // under it.
+  //
+  // Read from pointerover, not pointerenter: events from a dialog opened in the
+  // row bubble here through React's tree, though the dialog is elsewhere in the
+  // DOM, and one that closes under the mouse sends no leave. So the target is
+  // checked against the DOM.
+  const [mouseOver, setMouseOver] = useState(false)
+  const trackRef = useRef<HTMLUListElement>(null)
+  const headingId = useId()
+
+  // Whether the cards are wider than the row, so the arrows have somewhere to
+  // go; a row that fits has none, which also keeps them out of the Tab order.
+  // The ResizeObserver catches the row's width changing (it fires once on
+  // observe, too); the MutationObserver catches cards coming and going, which
+  // leaves the track's own box as it was. Every card is the same width, so
+  // their contents changing can't change the answer.
+  const [overflows, setOverflows] = useState(false)
+  useEffect(() => {
+    const track = trackRef.current
+    if (!track) return
+    const measure = () => setOverflows(track.scrollWidth > track.clientWidth)
+    const resize = new ResizeObserver(measure)
+    resize.observe(track)
+    const cards = new MutationObserver(measure)
+    cards.observe(track, { childList: true })
+    return () => {
+      resize.disconnect()
+      cards.disconnect()
+    }
+  }, [loading])
+
+  // Less than a full width, so some cards stay in view to keep your place.
+  const scroll = (direction: 1 | -1) => {
+    const track = trackRef.current
+    track?.scrollBy({ left: direction * track.clientWidth * 0.8 })
+  }
+
+  return (
+    <section
+      ref={sectionRef}
+      onPointerOver={(e) =>
+        setMouseOver(
+          e.pointerType === "mouse" &&
+            e.currentTarget.contains(e.target as Node),
+        )
+      }
+      onPointerLeave={() => setMouseOver(false)}
+    >
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 id={headingId} className="text-base font-semibold">
+          {heading}
+        </h2>
+        {aside}
+      </div>
+      {loading ? (
+        <RowPlaceholder />
+      ) : (
+        <div className="relative">
+          {/* role="list" is restated because Safari drops a list's semantics
+              when it has no bullets. no-scrollbar because a scrollbar that
+              takes up space would make the row taller than its placeholder. */}
+          <ul
+            ref={trackRef}
+            role="list"
+            aria-labelledby={headingId}
+            className={`${TRACK_CLASS} no-scrollbar snap-x scroll-px-6 overflow-x-auto motion-safe:scroll-smooth`}
+          >
+            {children}
+          </ul>
+          {overflows && (
+            <>
+              <ScrollButton
+                label={`Scroll ${heading} left`}
+                className="left-0"
+                shown={mouseOver}
+                onClick={() => scroll(-1)}
+              >
+                <ChevronLeft />
+              </ScrollButton>
+              <ScrollButton
+                label={`Scroll ${heading} right`}
+                className="right-0"
+                shown={mouseOver}
+                onClick={() => scroll(1)}
+              >
+                <ChevronRight />
+              </ScrollButton>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+// Only where the main pointer is a mouse or trackpad; a touch screen swipes.
+// Hidden by opacity so Tab still reaches it. Centred with margins, not a
+// transform, because Button's pressed state sets its own translate.
+function ScrollButton({
+  label,
+  className,
+  shown,
+  onClick,
+  children,
+}: {
+  label: string
+  className: string
+  shown: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <Button
+      variant="outline"
+      size="icon-lg"
+      aria-label={label}
+      onClick={onClick}
+      className={cn(
+        "absolute inset-y-0 my-auto hidden rounded-full shadow-md dark:bg-background dark:hover:bg-muted pointer-fine:inline-flex",
+        !shown && "pointer-events-none opacity-0 focus-visible:opacity-100",
+        className,
+      )}
+    >
+      {children}
+    </Button>
+  )
+}

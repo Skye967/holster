@@ -8,6 +8,8 @@ import {
 } from "@/components/browse/title-details"
 import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
 import { Skeleton } from "@/components/ui/skeleton"
+import type { AgentPick } from "@/lib/chat-socket"
+import { isRated } from "@/lib/title-facts"
 import { verdictKey, type Verdict } from "@/lib/verdicts"
 
 // not_interested gets no mark, though verdicts.ts's JUDGMENTS lists it with
@@ -42,41 +44,70 @@ export function PosterCard({
   const { card, verdicts } = details
   return (
     <Drawer>
-      <DrawerTrigger className="group relative block w-full cursor-pointer text-left outline-none">
+      <PosterCardTrigger title={card} eager={eager}>
+        <Mark verdict={verdicts[verdictKey(card.tmdb_id, card.media_type)]} />
+      </PosterCardTrigger>
+      <TitleWindowContent>
+        <TitleDetails {...details} />
+      </TitleWindowContent>
+    </Drawer>
+  )
+}
+
+// A poster card's face, shared with the watchlist's cards: poster, name, then
+// year and rating, the whole of it the trigger of the Drawer around it.
+// children follow, inside the button, so they must be inline content. A
+// title with no poster is a grey card with its name.
+export function PosterCardTrigger({
+  title,
+  eager = false,
+  children,
+}: {
+  title: Pick<AgentPick, "title" | "year" | "vote_average" | "poster_url">
+  eager?: boolean
+  children?: React.ReactNode
+}) {
+  const poster =
+    "aspect-2/3 w-full rounded-md bg-muted group-focus-visible:ring-3 group-focus-visible:ring-ring/50"
+  return (
+    <DrawerTrigger className="group relative block w-full cursor-pointer text-left outline-none">
+      {title.poster_url ? (
         <Image
-          src={card.poster_url}
+          src={title.poster_url}
           alt=""
           width={140}
           height={210}
           sizes="140px"
           loading={eager ? "eager" : "lazy"}
-          className="aspect-2/3 w-full rounded-md bg-muted object-cover group-focus-visible:ring-3 group-focus-visible:ring-ring/50"
+          className={`${poster} object-cover`}
         />
-        <span className="mt-2 block truncate text-sm font-medium">
-          {card.title}
+      ) : (
+        <span
+          aria-hidden
+          className={`${poster} flex items-center justify-center p-2 text-center text-sm text-muted-foreground`}
+        >
+          {title.title}
         </span>
-        {/* The height is fixed so a card with neither part is as tall as its
-            placeholder. */}
-        <span className="flex h-4 items-center gap-1 text-xs text-muted-foreground">
-          {card.year !== null && <span>{card.year}</span>}
-          {/* TMDB gives an unrated title a 0.0 average, which would read as the
-              worst score rather than none. */}
-          {card.vote_average > 0 && (
-            <>
-              {card.year !== null && <span aria-hidden>·</span>}
-              <span className="flex items-center gap-0.5">
-                <Star className="size-3 fill-current" aria-hidden />
-                {card.vote_average.toFixed(1)}
-              </span>
-            </>
-          )}
-        </span>
-        <Mark verdict={verdicts[verdictKey(card.tmdb_id, card.media_type)]} />
-      </DrawerTrigger>
-      <TitleWindowContent>
-        <TitleDetails {...details} />
-      </TitleWindowContent>
-    </Drawer>
+      )}
+      <span className="mt-2 block truncate text-sm font-medium">
+        {title.title}
+      </span>
+      {/* The height is fixed so a card with neither part is as tall as its
+          placeholder. */}
+      <span className="flex h-4 items-center gap-1 text-xs text-muted-foreground">
+        {title.year !== null && <span>{title.year}</span>}
+        {isRated(title) && (
+          <>
+            {title.year !== null && <span aria-hidden>·</span>}
+            <span className="flex items-center gap-0.5">
+              <Star className="size-3 fill-current" aria-hidden />
+              {title.vote_average.toFixed(1)}
+            </span>
+          </>
+        )}
+      </span>
+      {children}
+    </DrawerTrigger>
   )
 }
 

@@ -23,10 +23,13 @@ function DrawerContent({
   className,
   viewportClassName,
   children,
+  ref,
 }: {
   className?: string
   viewportClassName?: string
   children: React.ReactNode
+  // The window itself, the element that holds focus while it is open.
+  ref?: React.Ref<HTMLDivElement>
 }) {
   return (
     <DrawerPrimitive.Portal>
@@ -43,6 +46,7 @@ function DrawerContent({
         className={cn("fixed inset-0 z-50 flex", viewportClassName)}
       >
         <DrawerPrimitive.Popup
+          ref={ref}
           data-slot="drawer-content"
           className={cn(
             "bg-popover text-sm text-popover-foreground outline-none",

@@ -14,12 +14,15 @@ import { cn } from "@/lib/utils"
 //
 // Apart from BrowseDialogLayout so that the component between the two, which
 // holds the dialog's state, is mounted only while it is open (base-ui unmounts
-// a closed popup's contents).
+// a closed popup's contents). finalFocus is base-ui's: where focus goes on
+// close, the trigger by default.
 export function BrowseDialogContent({
   className,
+  finalFocus,
   children,
 }: {
   className: string
+  finalFocus?: React.ComponentProps<typeof DialogContent>["finalFocus"]
   children: React.ReactNode
 }) {
   return (
@@ -27,6 +30,7 @@ export function BrowseDialogContent({
     // up, since base-ui draws no backdrop for a nested one.
     <DialogContent
       showCloseButton={false}
+      finalFocus={finalFocus}
       className={cn(
         "flex h-dvh max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 after:pointer-events-none after:absolute after:inset-0 after:bg-black/40 after:opacity-0 after:transition-opacity data-nested-dialog-open:after:opacity-100 sm:rounded-xl",
         className,
@@ -48,11 +52,14 @@ export function BrowseDialogContent({
 // dims instead.
 export function TitleWindowContent({
   children,
+  ref,
 }: {
   children: React.ReactNode
+  ref?: React.Ref<HTMLDivElement>
 }) {
   return (
     <DrawerContent
+      ref={ref}
       viewportClassName="items-end justify-center sm:items-center sm:p-4"
       className="flex h-[90dvh] w-full [transform:translateY(var(--drawer-swipe-movement-y))] flex-col overflow-hidden rounded-t-xl ring-1 ring-foreground/10 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] data-ending-style:[transform:translateY(100%)] data-starting-style:[transform:translateY(100%)] data-swiping:duration-0 data-swiping:select-none sm:h-[min(40rem,90vh)] sm:max-w-3xl sm:rounded-xl sm:data-ending-style:[transform:translateY(var(--drawer-swipe-movement-y))_scale(0.95)] sm:data-ending-style:opacity-0 sm:data-starting-style:[transform:scale(0.95)] sm:data-starting-style:opacity-0"
     >
