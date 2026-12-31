@@ -8,7 +8,7 @@ in code"). No model is involved.
 - **Slim cards.** A row returns only what the discover call already carries:
   poster, title, year and rating. No per-title lookup, so a shuffled row that
   is not cached costs up to ``POOL_PAGES`` requests, and the pick up to
-  ``PICK_TRIES`` rows' worth, where a page of enriched picks costs about two
+  ``PICK_TRIES`` rows' worth, where a page of enriched picks costs one more
   per title. A title with no poster is left out, since a card is its poster.
 - **The browse day.** Every date here comes from ``browse_day()``: a
   shuffled row's order, the pick, a season and a release window.
@@ -83,8 +83,8 @@ HIDDEN_GEM_MIN_RATING = 7.0
 HIDDEN_GEM_MIN_VOTES = 200
 
 # How long a fetched row is served before it is fetched again. TMDBClient's
-# person, keyword and title-details caches never expire, and hold no list
-# results. A row is a list, and which titles a service carries changes.
+# person and keyword caches never expire, and hold no list results. A row is
+# a list, and which titles a service carries changes.
 ROW_TTL = timedelta(hours=6)
 
 # The most rows a RowCache holds, least recently used dropped first. A guest

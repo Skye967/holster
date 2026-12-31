@@ -89,13 +89,12 @@ LAST_PAGE = 500
 REQUEST_TIMEOUT = 10.0
 
 # The most entries one of TMDBClient's caches holds. Their keys can come from a
-# browser (a results page's names, every title a page enriches), so without a
-# bound one caller paging through searches grows them for the process's life.
+# browser (a results page's names), so without a bound one caller paging
+# through searches grows them for the process's life.
 # Least recently used goes first, not oldest: is_keyword_resolved reads the
 # keyword cache mid-turn, so a keyword a request is using must outlast
-# CACHE_MAX_ENTRIES newer ones. For the person cache and _title_details it only
-# spares re-fetches. A flood of new keys still evicts popular entries, which
-# costs re-fetches.
+# CACHE_MAX_ENTRIES newer ones. For the person cache it only spares re-fetches.
+# A flood of new keys still evicts popular entries, which costs re-fetches.
 CACHE_MAX_ENTRIES = 10_000
 MAX_RETRIES = 2
 MAX_RETRY_WAIT = 10.0
@@ -385,8 +384,8 @@ class WatchAvailability(TypedDict):
     # flatrate is "included with the subscription"; rent/buy are paid on top and
     # must never be shown as included. link is TMDB's own watch page for the
     # region, carrying the JustWatch-sourced store list — None when TMDB gave
-    # none, and also when the one it gave failed watch_providers' scheme check,
-    # since this one reaches a browser as an href.
+    # none, and also when the one it gave failed _trim_availability's scheme
+    # check, since this one reaches a browser as an href.
     link: str | None
     flatrate: list[Provider]
     rent: list[Provider]
@@ -407,13 +406,13 @@ class TitleDetails(TypedDict):
 class FullTitle(TypedDict):
     """Everything full_title() reads from one call. seasons and status are a
     show's (TMDB's number_of_seasons and status), None for a movie. They sit
-    here rather than in TitleDetails because title_details() keeps those for
-    the process's life on the grounds that they never change, and a show's
-    season count and status do. availability is None when the streaming part
-    of the answer could not be read: "unknown", never "on nothing"."""
+    beside TitleDetails, not in it, because title_with_details() has no use
+    for them. details is None when the runtime or cast could not be read,
+    and availability when the streaming part could not be: "unknown", never
+    "on nothing"."""
 
     title: Title
-    details: TitleDetails
+    details: TitleDetails | None
     seasons: int | None
     status: str | None
     availability: WatchAvailability | None
@@ -533,9 +532,8 @@ def _trim_title_from_full(raw: dict[str, Any], media_type: MediaType) -> Title:
 def _trim_details(raw: dict[str, Any], media_type: MediaType) -> TitleDetails:
     """Never reads "id" itself, so it cannot tell an error envelope from a
     real page on its own — every caller already gates on "id" being present
-    (title_details() and full_title() explicitly; title_with_details() by
-    calling _trim_title_from_full on the same raw dict first) before reaching
-    here."""
+    (full_title() explicitly; title_with_details() by calling
+    _trim_title_from_full on the same raw dict first) before reaching here."""
     try:
         if media_type == "movie":
             runtime = raw.get("runtime")
@@ -584,8 +582,8 @@ def _trim_show(
 
 
 def _trim_availability(raw: dict[str, Any], watch_region: str) -> WatchAvailability:
-    """One region's row of a watch-providers body: the /watch/providers
-    endpoint's, or the part full_title() appends to the details call.
+    """One region's row of the watch-providers part full_title() appends to
+    the details call.
 
     Absent is not malformed: no results, no row for this region, or a null
     list all mean "nothing here" and yield empty arrays, which the card reads
@@ -605,7 +603,7 @@ def _trim_availability(raw: dict[str, Any], watch_region: str) -> WatchAvailabil
             # case-insensitively, RFC 3986 schemes being case-insensitive:
             # checking the host would be a policy about TMDB's own body
             # rather than a check that this is a web address at all.
-            # Anything else degrades to None, which callers render as text.
+            # Anything else degrades to None, which a card shows unlinked.
             link=link
             if isinstance(link, str) and link.lower().startswith("https://")
             else None,
@@ -730,10 +728,6 @@ class TMDBClient:
         # None means "no match".
         self._person_ids: dict[str, int | None] = {}
         self._keyword_ids: dict[str, int | None] = {}
-        # Same rationale, same shape: a title's runtime and billing never
-        # change once released. None means "no page for this id" and is
-        # cached too — see title_details().
-        self._title_details: dict[tuple[MediaType, int], TitleDetails | None] = {}
 
     async def __aenter__(self) -> TMDBClient:
         return self
@@ -1143,51 +1137,15 @@ class TMDBClient:
         )
         return found["results"]
 
-    async def title_details(
-        self, *, media_type: MediaType, tmdb_id: int
-    ) -> TitleDetails | None:
-        """Runtime and top-billed cast for one title, via
-        append_to_response=credits — one HTTP call for both. Cached up to
-        CACHE_MAX_ENTRIES, same rationale as
-        _person_ids/_keyword_ids: a title's runtime and billing never change
-        once released.
-
-        Returns None, also cached, when TMDB has no page for this id. Raises
-        TMDBError/TMDBUnavailable on request failure like every other method
-        here — this does not self-degrade; a caller that wants "missing data,
-        don't fail the turn" makes that choice itself (see
-        catalog_tool.py's _safe_details). The cache is only written on the
-        success path, so a transient failure is never cached as "no data"."""
-        _validate_media_type(media_type)
-        key = (media_type, int(tmdb_id))
-        if key in self._title_details:
-            return _recall(self._title_details, key)
-        data = await self._get(
-            f"/{media_type}/{int(tmdb_id)}",
-            {"language": LANGUAGE, "append_to_response": "credits"},
-            allow_404=True,
-        )
-        # "id" as well as truthiness: a 2xx error envelope is a non-empty
-        # dict that _trim_details reads happily, yielding empty details that
-        # this cache would then serve as truth.
-        details = _trim_details(data, media_type) if data and "id" in data else None
-        _remember(self._title_details, key, details, CACHE_MAX_ENTRIES)
-        return details
-
     async def title_with_details(
         self, *, media_type: MediaType, tmdb_id: int
     ) -> tuple[Title, TitleDetails] | None:
         """Base title fields plus runtime/cast for an already-known id, via
-        the same append_to_response=credits call title_details() makes --
-        one HTTP request for both, not two. Unlike title_details(), always
-        hits the network: title/year/vote_average/overview are live TMDB
-        fields, not immutable metadata like runtime/cast, so caching them
-        here would serve a stale rating as current to the taste lookup.
-        catalog_tool.py's TitleCache accepts that for /titles, for its
-        TITLE_TTL; this method keeps no rating. The
-        runtime/cast half is still written into title_details()'s own
-        cache, so a later title_details() call for this id is a cache hit,
-        same as if discover() had produced this title first.
+        append_to_response=credits -- one HTTP request for both, not two.
+        Always hits the network: title/year/vote_average/overview are live
+        TMDB fields, so caching them here would serve a stale rating as
+        current to the taste lookup. catalog_tool.py's TitleCache accepts
+        that for /titles, for its TITLE_TTL; this method keeps no rating.
 
         Returns None when TMDB has no page for this id (the title was
         removed). Raises TMDBError/TMDBUnavailable like every other method
@@ -1202,27 +1160,7 @@ class TMDBClient:
         )
         if not data:
             return None
-        title = _trim_title_from_full(data, media_type)
-        details = _trim_details(data, media_type)
-        _remember(
-            self._title_details,
-            (media_type, int(tmdb_id)),
-            details,
-            CACHE_MAX_ENTRIES,
-        )
-        return title, details
-
-    async def watch_providers(
-        self, *, media_type: MediaType, tmdb_id: int, watch_region: str
-    ) -> WatchAvailability:
-        """Where a title streams in one country. A title with no availability
-        there returns empty arrays, not an error."""
-        _validate_media_type(media_type)
-        _validate_region(watch_region)
-        data = await self._get(
-            f"/{media_type}/{int(tmdb_id)}/watch/providers", {}, allow_404=True
-        )
-        return _trim_availability(data, watch_region)
+        return _trim_title_from_full(data, media_type), _trim_details(data, media_type)
 
     async def full_title(
         self, *, media_type: MediaType, tmdb_id: int, watch_region: str
@@ -1232,17 +1170,17 @@ class TMDBClient:
         append_to_response=credits,watch/providers. The appended part carries
         every country; only watch_region's row is kept.
 
-        The answer as a whole is not cached here: catalog_tool.py's
-        TitleCache keeps it, for a time limit. The runtime/cast half is
-        written into title_details()'s own cache, as title_with_details()
-        does.
+        Nothing is cached here: catalog_tool.py's TitleCache keeps /titles'
+        answers, for a time limit, and a chat pick's are asked fresh.
 
         Returns None when TMDB has no page for this id. Raises
         TMDBError/TMDBUnavailable on request failure, like every other method
-        here. Two parts degrade in place, logged, because raising would lose
-        the title along with them, and a saved title still has to show: a
-        missing or unreadable "watch/providers" part comes back as None
-        availability, and an unreadable season count or status as None."""
+        here. Three parts degrade in place, logged, because raising would lose
+        the title along with them, and a saved title still has to show: an
+        unreadable runtime or cast comes back as None details, a missing or
+        unreadable "watch/providers" part as None availability, and an
+        unreadable season count or status as None. An unreadable title part
+        still raises: a card cannot show without its name."""
         _validate_media_type(media_type)
         _validate_region(watch_region)
         data = await self._get(
@@ -1254,10 +1192,11 @@ class TMDBClient:
         if not data or "id" not in data:
             return None
         title = _trim_title_from_full(data, media_type)
-        details = _trim_details(data, media_type)
-        _remember(
-            self._title_details, (media_type, int(tmdb_id)), details, CACHE_MAX_ENTRIES
-        )
+        details: TitleDetails | None = None
+        try:
+            details = _trim_details(data, media_type)
+        except TMDBError:
+            logger.exception("tmdb runtime/cast unreadable for %s", int(tmdb_id))
         try:
             seasons, status = _trim_show(data, media_type)
         except TMDBError:

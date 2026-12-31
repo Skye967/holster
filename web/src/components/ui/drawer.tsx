@@ -1,0 +1,61 @@
+"use client"
+
+import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer"
+
+import { cn } from "@/lib/utils"
+
+// base-ui's Drawer: a Dialog that can also be swiped away. Its Close and Title
+// are Dialog's own, so DialogClose and DialogTitle work inside it.
+
+function Drawer({ ...props }: DrawerPrimitive.Root.Props) {
+  return <DrawerPrimitive.Root data-slot="drawer" {...props} />
+}
+
+function DrawerTrigger({ ...props }: DrawerPrimitive.Trigger.Props) {
+  return <DrawerPrimitive.Trigger data-slot="drawer-trigger" {...props} />
+}
+
+// A swipe moves the popup only inside a Viewport, and writes an inline
+// transform on it while it does, so the popup must be placed by the
+// Viewport's flex layout rather than by a translate of its own. Content lets
+// a mouse drag select text instead of swiping.
+function DrawerContent({
+  className,
+  viewportClassName,
+  children,
+}: {
+  className?: string
+  viewportClassName?: string
+  children: React.ReactNode
+}) {
+  return (
+    <DrawerPrimitive.Portal>
+      {/* Darker than DialogOverlay's, to match the after: layer that dims
+          "See all" or "View all results" when the details window opens on
+          top of one (BrowseDialogContent), so the window looks the same
+          from every page. */}
+      <DrawerPrimitive.Backdrop
+        data-slot="drawer-overlay"
+        className="fixed inset-0 z-50 bg-black/40 transition-opacity duration-300 data-ending-style:opacity-0 data-starting-style:opacity-0"
+      />
+      <DrawerPrimitive.Viewport
+        data-slot="drawer-viewport"
+        className={cn("fixed inset-0 z-50 flex", viewportClassName)}
+      >
+        <DrawerPrimitive.Popup
+          data-slot="drawer-content"
+          className={cn(
+            "bg-popover text-sm text-popover-foreground outline-none",
+            className,
+          )}
+        >
+          <DrawerPrimitive.Content className="flex min-h-0 flex-1 flex-col">
+            {children}
+          </DrawerPrimitive.Content>
+        </DrawerPrimitive.Popup>
+      </DrawerPrimitive.Viewport>
+    </DrawerPrimitive.Portal>
+  )
+}
+
+export { Drawer, DrawerContent, DrawerTrigger }

@@ -1,13 +1,12 @@
 "use client"
 
 import { useAuth } from "@clerk/nextjs"
-import Image from "next/image"
 import { useEffect, useRef, useState } from "react"
 
 import { BrowseDialogLayout } from "@/components/browse/browse-dialog"
 import { LoadError } from "@/components/browse/load-error"
-import { TitleCard, type VerdictProps } from "@/components/chat/title-card"
-import { Card, CardContent } from "@/components/ui/card"
+import type { VerdictProps } from "@/components/chat/title-card"
+import { TitleWindow, TitleWindowFrame } from "@/components/chat/title-window"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { AgentPick } from "@/lib/chat-socket"
 import { RATE_LIMITED_TEXT, gatewayErrorText } from "@/lib/gateway"
@@ -23,8 +22,9 @@ export interface TitleDetailsProps extends VerdictProps {
   guestProviders: number[] | null
 }
 
-// What a poster card's dialog holds: chat's TitleCard for the same title,
-// fetched each time the dialog opens.
+// What a poster card's details window holds: the window chat's cards open,
+// for a title fetched each time it opens, since a row's search carries none
+// of its details.
 export function TitleDetails({
   card,
   guestProviders,
@@ -67,41 +67,29 @@ export function TitleDetails({
   const key = verdictKey(card.tmdb_id, card.media_type)
   return (
     <BrowseDialogLayout title={card.title} bodyRef={bodyRef}>
-      <div className="flex justify-center">
-        {pick ? (
-          <TitleCard
-            pick={pick}
-            verdict={verdicts[key]}
-            pending={verdictStatus[key]?.pending}
-            error={verdictStatus[key]?.error}
-            onSetVerdict={onSetVerdict}
-            onClearVerdict={onClearVerdict}
-          />
-        ) : (
-          // TitleCard's width and poster, so the poster stays put when it
-          // replaces this.
-          <Card className="w-64 shrink-0">
-            <Image
-              src={card.poster_url}
-              alt=""
-              width={256}
-              height={384}
-              className="aspect-2/3 w-full object-cover"
-            />
-            <CardContent className="space-y-2">
-              {error ? (
-                <LoadError text={error} onRetry={retry} />
-              ) : (
-                <>
-                  <Skeleton className="h-7 w-full" />
-                  <Skeleton className="h-4 w-3/4" />
-                  <Skeleton className="h-16 w-full" />
-                </>
-              )}
-            </CardContent>
-          </Card>
-        )}
-      </div>
+      {pick ? (
+        <TitleWindow
+          pick={pick}
+          verdict={verdicts[key]}
+          pending={verdictStatus[key]?.pending}
+          error={verdictStatus[key]?.error}
+          onSetVerdict={onSetVerdict}
+          onClearVerdict={onClearVerdict}
+          bodyRef={bodyRef}
+        />
+      ) : (
+        <TitleWindowFrame posterUrl={card.poster_url}>
+          {error ? (
+            <LoadError text={error} onRetry={retry} />
+          ) : (
+            <>
+              <Skeleton className="h-5 w-3/4" />
+              <Skeleton className="h-8 w-full" />
+              <Skeleton className="h-24 w-full" />
+            </>
+          )}
+        </TitleWindowFrame>
+      )}
     </BrowseDialogLayout>
   )
 }

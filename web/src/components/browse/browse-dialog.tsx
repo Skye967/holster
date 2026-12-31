@@ -5,11 +5,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { DrawerContent } from "@/components/ui/drawer"
 import { cn } from "@/lib/utils"
 
-// The popup both browse dialogs share, full-screen below sm. className must
-// give a height from sm up: a fixed one, not a max, so the dialog doesn't jump
-// when skeletons turn into content.
+// The popup "See all" and "View all results" share, full-screen below sm.
+// className must give a height from sm up: a fixed one, not a max, so the
+// dialog doesn't jump when skeletons turn into content.
 //
 // Apart from BrowseDialogLayout so that the component between the two, which
 // holds the dialog's state, is mounted only while it is open (base-ui unmounts
@@ -36,10 +37,37 @@ export function BrowseDialogContent({
   )
 }
 
+// A title's details window, the same from every card that opens one, inside a
+// Drawer root. Below sm a sheet over 90% of the screen that a swipe down
+// closes; from sm up a centered window with a fixed height, for the same
+// reason as BrowseDialogContent's. A swipe works there too, on a touch
+// screen, so the window's closing style starts from where the swipe left it
+// (--drawer-swipe-movement-y, 0 when nothing was swiped) rather than jumping
+// back to the center. Opened on top of "See all" or "View all
+// results", base-ui draws no backdrop for it, and that popup's after: layer
+// dims instead.
+export function TitleWindowContent({
+  children,
+}: {
+  children: React.ReactNode
+}) {
+  return (
+    <DrawerContent
+      viewportClassName="items-end justify-center sm:items-center sm:p-4"
+      className="flex h-[90dvh] w-full [transform:translateY(var(--drawer-swipe-movement-y))] flex-col overflow-hidden rounded-t-xl ring-1 ring-foreground/10 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] data-ending-style:[transform:translateY(100%)] data-starting-style:[transform:translateY(100%)] data-swiping:duration-0 data-swiping:select-none sm:h-[min(40rem,90vh)] sm:max-w-3xl sm:rounded-xl sm:data-ending-style:[transform:translateY(var(--drawer-swipe-movement-y))_scale(0.95)] sm:data-ending-style:opacity-0 sm:data-starting-style:[transform:scale(0.95)] sm:data-starting-style:opacity-0"
+    >
+      {children}
+    </DrawerContent>
+  )
+}
+
 // A title, a body that scrolls, and a footer. Close is in the footer because
 // the top of a phone's screen is out of a thumb's reach, and first there so
-// that it, and not a pager button, gets the focus when a mouse or keyboard opens
-// the dialog; on touch base-ui focuses the popup itself.
+// that in "See all", whose body is skeletons when it opens, it and not a pager
+// button gets the focus when a mouse or keyboard opens the dialog; on touch
+// base-ui focuses the popup itself. The details window is a Drawer, which
+// focuses its popup on every input, so its first Tab reaches the window's
+// first button.
 export function BrowseDialogLayout({
   title,
   bodyRef,

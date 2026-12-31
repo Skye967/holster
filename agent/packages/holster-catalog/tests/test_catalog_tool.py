@@ -502,29 +502,13 @@ def test_search_does_not_relax_when_the_first_query_fills_the_floor() -> None:
 def test_search_enriches_picks_with_runtime_cast_genres_availability() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
-    fake_tmdb.ok(
-        "/movie/101",
-        {
-            "id": 101,
-            "runtime": 128,
-            "credits": {"cast": [{"name": "Star", "order": 0}]},
-        },
-    )
-    fake_tmdb.ok(
-        "/movie/101/watch/providers",
-        {
-            "results": {
-                "US": {
-                    "flatrate": [
-                        {
-                            "provider_id": 8,
-                            "provider_name": "Netflix",
-                            "logo_path": "/n.jpg",
-                        }
-                    ]
-                }
-            }
-        },
+    _queue_enrichment(
+        fake_tmdb,
+        media_type="movie",
+        tmdb_id=101,
+        title="Fake Heist",
+        flatrate=[{**NETFLIX, "logo_path": "/n.jpg"}],
+        extra={"runtime": 128, "credits": {"cast": [{"name": "Star", "order": 0}]}},
     )
 
     result = run(
@@ -554,26 +538,12 @@ def test_search_enriches_picks_with_runtime_cast_genres_availability() -> None:
 def test_search_available_on_excludes_providers_the_user_does_not_have() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
-    fake_tmdb.ok(
-        "/movie/101/watch/providers",
-        {
-            "results": {
-                "US": {
-                    "flatrate": [
-                        {
-                            "provider_id": 8,
-                            "provider_name": "Netflix",
-                            "logo_path": None,
-                        },
-                        {
-                            "provider_id": 9,
-                            "provider_name": "Amazon",
-                            "logo_path": None,
-                        },
-                    ]
-                }
-            }
-        },
+    _queue_enrichment(
+        fake_tmdb,
+        media_type="movie",
+        tmdb_id=101,
+        title="Fake Heist",
+        flatrate=[NETFLIX, {"provider_id": 9, "provider_name": "Amazon"}],
     )
 
     result = run(
@@ -591,6 +561,42 @@ def test_search_available_on_excludes_providers_the_user_does_not_have() -> None
     assert [p["provider_id"] for p in pick["available_on"]] == [8]
 
 
+def test_a_shows_pick_carries_its_seasons_and_status_from_one_call() -> None:
+    async def tv_interpret(_: str) -> Intent:
+        return SearchArgs(media_type="tv")
+
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok(
+        "/discover/tv",
+        {"results": [{"id": 303, "name": "Fake Show", "genre_ids": []}]},
+    )
+    _queue_enrichment(
+        fake_tmdb,
+        media_type="tv",
+        tmdb_id=303,
+        title="Fake Show",
+        flatrate=[NETFLIX],
+        extra={"number_of_seasons": 5, "status": "Ended"},
+    )
+
+    result = run(
+        search_turn(
+            "a show",
+            client=fake_tmdb.client(),
+            watch_region="US",
+            watch_providers=[8],
+            interpret_model=tv_interpret,
+            rank_model=_rank_first,
+        )
+    )
+
+    [pick] = result.picks
+    assert pick["seasons"] == 5
+    assert pick["status"] == "Ended"
+    assert [p["provider_id"] for p in pick["available_on"]] == [8]
+    assert fake_tmdb.count("/tv/303") == 1
+
+
 async def _rent_interpret(_: str) -> Intent:
     return make_intent(monetization="rent")
 
@@ -598,7 +604,6 @@ async def _rent_interpret(_: str) -> Intent:
 def test_search_rent_turn_queries_by_region_without_the_provider_list() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
-    fake_tmdb.ok("/movie/101/watch/providers", {"results": {"US": {}}})
 
     run(
         search_turn(
@@ -619,13 +624,17 @@ def test_search_rent_turn_queries_by_region_without_the_provider_list() -> None:
 
 def test_search_rent_turn_still_cuts_streaming_to_the_users_services() -> None:
     """A rent query passes no provider list, so this filter is the whole of
-    what keeps "Streaming on" to services the caller has — where a
+    what keeps a card's streaming logos to services the caller has — where a
     subscription turn also has discover()'s own filter behind it."""
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A]})
-    fake_tmdb.ok(
-        "/movie/101/watch/providers",
-        {"results": {"US": {"flatrate": [NETFLIX], "rent": [APPLE_TV]}}},
+    _queue_enrichment(
+        fake_tmdb,
+        media_type="movie",
+        tmdb_id=101,
+        title="Fake Heist",
+        flatrate=[NETFLIX],
+        rent=[APPLE_TV],
     )
 
     result = run(
@@ -714,7 +723,7 @@ def test_rent_on_merges_rent_and_buy_without_repeating_a_store() -> None:
     """A store offering both is one store to the reader, and a buy-only store
     still counts — a new release is often buy-only for weeks."""
     fake_tmdb = FakeTMDB()
-    _queue_known_title(
+    _queue_enrichment(
         fake_tmdb,
         media_type="movie",
         tmdb_id=101,
@@ -732,10 +741,10 @@ def test_rent_on_merges_rent_and_buy_without_repeating_a_store() -> None:
 
 
 def test_rent_on_drops_a_nameless_store_before_the_cap() -> None:
-    """The names are the card's link text, so a nameless store would spend a
-    slot and leave the link labelled with a bare separator."""
+    """A store's name is what its logo is read and hovered as, so a nameless
+    store would spend a slot and leave a logo nothing can name."""
     fake_tmdb = FakeTMDB()
-    _queue_known_title(
+    _queue_enrichment(
         fake_tmdb,
         media_type="movie",
         tmdb_id=101,
@@ -744,7 +753,7 @@ def test_rent_on_drops_a_nameless_store_before_the_cap() -> None:
         rent=[
             {"provider_id": 99, "provider_name": "", "logo_path": None},
             # Whitespace is truthy in both languages, so it would take a slot
-            # and leave the card's link with nothing readable in it.
+            # and leave a logo with no readable name.
             {"provider_id": 98, "provider_name": "   ", "logo_path": None},
             APPLE_TV,
             AMAZON,
@@ -763,7 +772,7 @@ def test_rent_on_drops_a_nameless_store_before_the_cap() -> None:
 
 def test_rent_on_is_capped() -> None:
     fake_tmdb = FakeTMDB()
-    _queue_known_title(
+    _queue_enrichment(
         fake_tmdb,
         media_type="movie",
         tmdb_id=101,
@@ -785,7 +794,7 @@ def test_rent_on_is_not_filtered_to_the_users_subscriptions() -> None:
     what the user subscribes to, and a store is where they would pay per
     title, so filtering would empty the line for every user."""
     fake_tmdb = FakeTMDB()
-    _queue_known_title(
+    _queue_enrichment(
         fake_tmdb,
         media_type="movie",
         tmdb_id=101,
@@ -830,7 +839,7 @@ def test_unavailable_placeholder_carries_every_key_a_resolved_pick_has() -> None
     the same key set, or gateway/chat.go's agentPick decodes missing
     arrays as nil and re-marshals them as JSON null."""
     fake_tmdb = FakeTMDB()
-    _queue_known_title(
+    _queue_enrichment(
         fake_tmdb, media_type="movie", tmdb_id=101, title="Heat", flatrate=[NETFLIX]
     )
 
@@ -879,9 +888,6 @@ def test_search_enrichment_failure_for_one_title_degrades_not_fails(
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", {"results": [MOVIE_A, movie_b]})
     fake_tmdb.queue("/movie/101", *[httpx2.Response(503) for _ in range(3)])
-    fake_tmdb.queue(
-        "/movie/101/watch/providers", *[httpx2.Response(503) for _ in range(3)]
-    )
     fake_tmdb.ok(
         "/movie/202",
         {
@@ -963,7 +969,7 @@ def test_enrich_watchlist_returns_full_row_from_one_call() -> None:
 
 def test_enrich_watchlist_carries_a_shows_seasons_and_status() -> None:
     fake_tmdb = FakeTMDB()
-    _queue_known_title(
+    _queue_enrichment(
         fake_tmdb,
         media_type="tv",
         tmdb_id=303,
@@ -980,7 +986,7 @@ def test_enrich_watchlist_carries_a_shows_seasons_and_status() -> None:
 
 def test_enrich_watchlist_drops_an_unreadable_season_count_not_the_title() -> None:
     fake_tmdb = FakeTMDB()
-    _queue_known_title(
+    _queue_enrichment(
         fake_tmdb,
         media_type="tv",
         tmdb_id=303,
@@ -1062,7 +1068,7 @@ def test_enrich_watchlist_does_not_short_circuit_on_empty_providers() -> None:
     # enriched — "Not on your services" is live truth here, not a reason to
     # skip the lookup.
     fake_tmdb = FakeTMDB()
-    _queue_known_title(
+    _queue_enrichment(
         fake_tmdb, media_type="movie", tmdb_id=101, title="Heat", flatrate=[NETFLIX]
     )
 
@@ -1100,7 +1106,7 @@ def _watchlist(
 
 def _queue_titles(fake_tmdb: FakeTMDB, *ids: int) -> None:
     for i in ids:
-        _queue_known_title(
+        _queue_enrichment(
             fake_tmdb,
             media_type="movie",
             tmdb_id=i,
@@ -1128,18 +1134,6 @@ def test_title_cache_makes_one_call_per_title_and_none_within_its_ttl() -> None:
     expired = NOW + catalog_tool.TITLE_TTL
     run(_watchlist(fake_tmdb, cache, items, now=expired, client=client))
     assert len(fake_tmdb.requests) == 4
-
-
-def test_full_title_warms_the_runtime_and_cast_a_chat_pick_reads() -> None:
-    fake_tmdb = FakeTMDB()
-    _queue_titles(fake_tmdb, 101)
-    client = fake_tmdb.client()
-
-    run(_watchlist(fake_tmdb, TitleCache(), _movies(101), client=client))
-    details = run(client.title_details(media_type="movie", tmdb_id=101))
-
-    assert details is not None
-    assert fake_tmdb.count("/movie/101") == 1
 
 
 def test_title_cache_keeps_a_single_titles_answer_too() -> None:
@@ -1195,6 +1189,31 @@ def test_title_cache_asks_again_when_availability_was_unreadable() -> None:
     assert second["available_on"] == [
         {"provider_id": 8, "provider_name": "Netflix", "logo_url": None}
     ]
+    assert fake_tmdb.count("/movie/101") == 2
+
+
+def test_title_cache_asks_again_when_the_cast_was_unreadable() -> None:
+    """The title still shows, with where it streams; kept, it would show
+    without its runtime and cast for hours."""
+    fake_tmdb = FakeTMDB()
+    _queue_enrichment(
+        fake_tmdb,
+        media_type="movie",
+        tmdb_id=101,
+        title="Title 101",
+        flatrate=[NETFLIX],
+        extra={"credits": {"cast": ["unexpected"]}},
+    )
+    _queue_titles(fake_tmdb, 101)
+    cache = TitleCache()
+
+    [first] = run(_watchlist(fake_tmdb, cache, _movies(101)))
+    [second] = run(_watchlist(fake_tmdb, cache, _movies(101)))
+
+    assert first["unavailable"] is False
+    assert first["runtime_minutes"] is None
+    assert [p["provider_id"] for p in first["available_on"]] == [8]
+    assert second["runtime_minutes"] is not None
     assert fake_tmdb.count("/movie/101") == 2
 
 
@@ -2022,30 +2041,6 @@ def _region_row(
     }
 
 
-def _queue_known_title(
-    fake_tmdb: FakeTMDB,
-    *,
-    media_type: str,
-    tmdb_id: int,
-    title: str,
-    flatrate: list[dict[str, Any]],
-    rent: list[dict[str, Any]] | None = None,
-    buy: list[dict[str, Any]] | None = None,
-    link: str | None = None,
-    extra: dict[str, Any] | None = None,
-) -> None:
-    """_queue_enrichment's two answers as the one full_title() reads: the
-    details body with the region's streaming part appended."""
-    fake_tmdb.ok(
-        f"/{media_type}/{tmdb_id}",
-        {
-            **_title_body(tmdb_id, title),
-            "watch/providers": _region_row(flatrate, rent, buy, link),
-            **(extra or {}),
-        },
-    )
-
-
 def _known(
     fake_tmdb: FakeTMDB,
     ref: TitleRef | None = None,
@@ -2074,11 +2069,17 @@ def _queue_enrichment(
     rent: list[dict[str, Any]] | None = None,
     buy: list[dict[str, Any]] | None = None,
     link: str | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
-    fake_tmdb.ok(f"/{media_type}/{tmdb_id}", _title_body(tmdb_id, title))
+    """The one answer full_title() reads: the details body with the region's
+    streaming part appended."""
     fake_tmdb.ok(
-        f"/{media_type}/{tmdb_id}/watch/providers",
-        _region_row(flatrate, rent, buy, link),
+        f"/{media_type}/{tmdb_id}",
+        {
+            **_title_body(tmdb_id, title),
+            "watch/providers": _region_row(flatrate, rent, buy, link),
+            **(extra or {}),
+        },
     )
 
 
@@ -2299,8 +2300,8 @@ def test_title_lookup_never_names_a_service_the_user_lacks() -> None:
 def test_title_lookup_keeps_the_real_title_when_enrichment_degrades(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The Title is already in hand from the search, so a failed details call
-    # costs runtime and cast — never the name. The watchlist's
+    # The Title is already in hand from the search, so a failed call costs
+    # runtime, cast and availability — never the name. The watchlist's
     # _UNAVAILABLE_PLACEHOLDER would blank the card instead, and both
     # agentPick.Unavailable and AgentPick.unavailable document that shape as
     # absent on every /chat pick.
@@ -2308,7 +2309,6 @@ def test_title_lookup_keeps_the_real_title_when_enrichment_degrades(
     fake_tmdb = FakeTMDB()
     _queue_title_lookup(fake_tmdb, raw_named(1, "Heat", 8658))
     fake_tmdb.queue("/movie/1", *[httpx2.Response(503) for _ in range(3)])
-    fake_tmdb.ok("/movie/1/watch/providers", {"results": {"US": {"flatrate": []}}})
 
     async def fake_interpret(message: str) -> Intent:
         return LookUpArgs(title="Heat")
@@ -3457,7 +3457,6 @@ def test_a_named_title_is_answered_however_often_it_has_been_shown() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/search/multi", {"results": [{**MOVIE_A, "media_type": "movie"}]})
     fake_tmdb.ok("/movie/101", raw_movie_full(101, "Fake Heist"))
-    fake_tmdb.ok("/movie/101/watch/providers", {"results": {}})
 
     async def fake_interpret(message: str) -> Intent:
         return LookUpArgs(title="Fake Heist")
@@ -4477,8 +4476,13 @@ def test_results_page_returns_one_enriched_page_with_totals() -> None:
     )
     netflix = {"provider_id": 8, "provider_name": "Netflix"}
     fake_tmdb.ok(
-        "/movie/101/watch/providers",
-        {"results": {"US": {"flatrate": []}, "GB": {"flatrate": [netflix]}}},
+        "/movie/101",
+        {
+            "id": 101,
+            "watch/providers": {
+                "results": {"US": {"flatrate": []}, "GB": {"flatrate": [netflix]}}
+            },
+        },
     )
 
     out = _page_of(fake_tmdb.client(), make_intent(), page=2)
@@ -4534,15 +4538,28 @@ def test_results_page_keeps_a_degraded_row_degraded(
     monkeypatch.setattr(tmdb, "_sleep", AsyncMock())
     fake_tmdb = FakeTMDB()
     fake_tmdb.ok("/discover/movie", _page(101))
-    fake_tmdb.queue(
-        "/movie/101/watch/providers", *[httpx2.Response(503) for _ in range(3)]
-    )
+    fake_tmdb.queue("/movie/101", *[httpx2.Response(503) for _ in range(3)])
 
     [pick] = _page_of(fake_tmdb.client(), make_intent())["picks"]
 
     assert pick["tmdb_id"] == 101
     assert pick["available_on"] is None
     assert pick["rent_on"] is None
+
+
+def test_a_pick_whose_page_is_gone_keeps_its_name_and_reads_unknown() -> None:
+    """TMDB can no longer vouch for where it streams, so the card says it
+    doesn't know, rather than that it is on none of the caller's services."""
+    fake_tmdb = FakeTMDB()
+    fake_tmdb.ok("/discover/movie", _page(101))
+    fake_tmdb.queue("/movie/101", httpx2.Response(404, json={"success": False}))
+
+    [pick] = _page_of(fake_tmdb.client(), make_intent())["picks"]
+
+    assert pick["title"] == "Title 101"
+    assert pick["available_on"] is None
+    assert pick["rent_on"] is None
+    assert pick["runtime_minutes"] is None
 
 
 def test_results_page_replays_the_widened_query_the_turn_ran() -> None:

@@ -103,67 +103,70 @@ def test_discover_without_providers_filters_no_availability_at_all() -> None:
     assert "with_watch_monetization_types" not in fake.params_for("/discover/movie")
 
 
-def test_watch_providers_survives_a_null_provider_list() -> None:
+def _full_title(
+    response: dict[str, Any] | httpx2.Response,
+    media_type: tmdb.MediaType = "movie",
+    tmdb_id: int = 1,
+) -> tmdb.FullTitle | None:
+    """full_title() for one title whose details call answers ``response``: a
+    body, or a whole response such as a 404."""
+    if not isinstance(response, httpx2.Response):
+        response = httpx2.Response(200, json=response)
+    fake = FakeTMDB()
+    fake.queue(f"/{media_type}/{tmdb_id}", response)
+    answer: tmdb.FullTitle | None = run(
+        fake.client().full_title(
+            media_type=media_type, tmdb_id=tmdb_id, watch_region="US"
+        )
+    )
+    return answer
+
+
+def _availability(providers: Any) -> tmdb.WatchAvailability | None:
+    """full_title()'s availability for a details call whose appended
+    "watch/providers" part is ``providers``."""
+    answer = _full_title({"id": 1, "watch/providers": providers})
+    assert answer is not None
+    return answer["availability"]
+
+
+def test_availability_survives_a_null_provider_list() -> None:
     """A key present with a null value is absent, not malformed. `.get(k, [])`
     would not see it that way: the default never fires for a null, and
-    iterating it raises inside this function's own guard, so a title TMDB
+    iterating it raises inside _trim_availability's own guard, so a title TMDB
     simply lists nowhere would read as "availability unknown" rather than as
     not on the caller's services."""
-    fake = FakeTMDB()
-    fake.ok(
-        "/movie/1/watch/providers",
-        {"results": {"US": {"flatrate": None, "rent": None, "buy": None}}},
+    avail = _availability(
+        {"results": {"US": {"flatrate": None, "rent": None, "buy": None}}}
     )
 
-    avail = run(
-        fake.client().watch_providers(media_type="movie", tmdb_id=1, watch_region="US")
-    )
-
+    assert avail is not None
     assert avail["flatrate"] == []
     assert avail["rent"] == []
 
 
-def test_watch_providers_rejects_a_region_row_of_the_wrong_shape() -> None:
+def test_availability_of_the_wrong_shape_is_unknown() -> None:
     """A malformed body must not collapse into "not on your services" — that
-    is a confirmed absence read off something unreadable. TMDBError degrades
-    through catalog_tool's _safe to "availability unknown" instead, which
-    keeps one title's trouble from failing a whole list of picks."""
-    fake = FakeTMDB()
-    fake.ok("/movie/1/watch/providers", {"results": {"US": ["unexpected"]}})
-
-    with pytest.raises(TMDBError):
-        run(
-            fake.client().watch_providers(
-                media_type="movie", tmdb_id=1, watch_region="US"
-            )
-        )
+    is a confirmed absence read off something unreadable. It reads as
+    "availability unknown" instead, and the rest of the title still shows."""
+    assert _availability({"results": {"US": ["unexpected"]}}) is None
 
 
-def test_watch_providers_treats_a_missing_region_as_empty_not_malformed() -> None:
-    fake = FakeTMDB()
-    fake.ok("/movie/1/watch/providers", {"results": {"GB": {"flatrate": []}}})
-
-    avail = run(
-        fake.client().watch_providers(media_type="movie", tmdb_id=1, watch_region="US")
-    )
+def test_availability_treats_a_missing_region_as_empty_not_malformed() -> None:
+    avail = _availability({"results": {"GB": {"flatrate": []}}})
 
     assert avail == {"link": None, "flatrate": [], "rent": [], "buy": []}
 
 
-def test_watch_providers_drops_a_link_that_is_not_https() -> None:
+def test_availability_drops_a_link_that_is_not_https() -> None:
     """The one URL this module hands out that it did not build itself; it
     reaches the browser as an href, so anything unexpected degrades to None
-    and renders as plain text."""
-    fake = FakeTMDB()
-    fake.ok(
-        "/movie/1/watch/providers",
-        {"results": {"US": {"link": "javascript:alert(1)", "flatrate": []}}},
+    and the card shows its stores unlinked."""
+    avail = _availability(
+        {"results": {"US": {"link": "javascript:alert(1)", "flatrate": []}}}
     )
 
-    avail = run(
-        fake.client().watch_providers(media_type="movie", tmdb_id=1, watch_region="US")
-    )
-
+    assert avail is not None
     assert avail["link"] is None
 
 
@@ -511,10 +514,16 @@ def test_discover_trims_results() -> None:
     assert titles[1]["poster_url"] is None
 
 
-def test_title_details_movie_returns_runtime_and_cast() -> None:
-    fake = FakeTMDB()
-    fake.ok(
-        "/movie/101",
+def _details(media_type: tmdb.MediaType, body: dict[str, Any]) -> tmdb.TitleDetails:
+    """full_title()'s runtime and cast for a details call answering ``body``."""
+    answer = _full_title(body, media_type, body["id"])
+    assert answer is not None and answer["details"] is not None
+    return answer["details"]
+
+
+def test_full_title_returns_runtime_and_top_billed_cast() -> None:
+    details = _details(
+        "movie",
         {
             "id": 101,
             "runtime": 128,
@@ -531,9 +540,6 @@ def test_title_details_movie_returns_runtime_and_cast() -> None:
         },
     )
 
-    details = run(fake.client().title_details(media_type="movie", tmdb_id=101))
-
-    assert fake.params_for("/movie/101")["append_to_response"] == "credits"
     assert details == {
         "runtime_minutes": 128,
         "cast": [
@@ -546,71 +552,52 @@ def test_title_details_movie_returns_runtime_and_cast() -> None:
     }
 
 
-def test_title_details_tv_uses_first_episode_run_time() -> None:
-    fake = FakeTMDB()
-    fake.ok("/tv/9", {"id": 9, "episode_run_time": [45, 60], "credits": {"cast": []}})
-
-    details = run(fake.client().title_details(media_type="tv", tmdb_id=9))
+def test_full_title_tv_uses_first_episode_run_time() -> None:
+    details = _details("tv", {"id": 9, "episode_run_time": [45, 60]})
 
     assert details["runtime_minutes"] == 45
 
 
-def test_title_details_tv_empty_episode_run_time_is_none() -> None:
-    fake = FakeTMDB()
-    fake.ok("/tv/9", {"id": 9, "episode_run_time": [], "credits": {"cast": []}})
-
-    details = run(fake.client().title_details(media_type="tv", tmdb_id=9))
+def test_full_title_tv_empty_episode_run_time_is_none() -> None:
+    details = _details("tv", {"id": 9, "episode_run_time": []})
 
     assert details["runtime_minutes"] is None
 
 
-def test_title_details_404_returns_none_and_is_cached() -> None:
-    fake = FakeTMDB()
-    fake.queue("/movie/1", httpx2.Response(404, json={"success": False}))
+def test_full_title_keeps_the_streaming_part_when_the_cast_is_unreadable() -> None:
+    answer = _full_title(
+        {
+            "id": 1,
+            "credits": {"cast": ["unexpected"]},
+            "watch/providers": {"results": {"US": {"flatrate": []}}},
+        }
+    )
 
-    client = fake.client()
-    first = run(client.title_details(media_type="movie", tmdb_id=1))
-    second = run(client.title_details(media_type="movie", tmdb_id=1))
-
-    assert first is None
-    assert second is None
-    assert fake.count("/movie/1") == 1
-
-
-def test_title_details_is_cached_across_calls() -> None:
-    fake = FakeTMDB()
-    fake.ok("/movie/101", {"id": 101, "runtime": 100, "credits": {"cast": []}})
-
-    client = fake.client()
-    run(client.title_details(media_type="movie", tmdb_id=101))
-    run(client.title_details(media_type="movie", tmdb_id=101))
-
-    assert fake.count("/movie/101") == 1
+    assert answer is not None
+    assert answer["details"] is None
+    assert answer["availability"] == {
+        "link": None,
+        "flatrate": [],
+        "rent": [],
+        "buy": [],
+    }
 
 
-def test_title_details_cache_drops_its_least_recently_used_entry_when_full(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(tmdb, "CACHE_MAX_ENTRIES", 2)
-    fake = FakeTMDB()
-    for tmdb_id in (1, 2, 3):
-        fake.ok(
-            f"/movie/{tmdb_id}",
-            {"id": tmdb_id, "runtime": 100, "credits": {"cast": []}},
-        )
-
-    client = fake.client()
-    for tmdb_id in (1, 2, 1, 3, 1):
-        run(client.title_details(media_type="movie", tmdb_id=tmdb_id))
-    assert fake.count("/movie/1") == 1  # used since 2, so kept
-
-    run(client.title_details(media_type="movie", tmdb_id=2))
-    assert fake.count("/movie/2") == 2  # least recently used, dropped
+def test_full_title_404_returns_none() -> None:
+    assert _full_title(httpx2.Response(404, json={"success": False})) is None
 
 
-def test_title_details_bad_media_type_rejected() -> None:
+def test_full_title_bad_media_type_rejected() -> None:
     with pytest.raises(ValueError):
-        run(FakeTMDB().client().title_details(media_type="film", tmdb_id=1))  # type: ignore[arg-type]
+        run(
+            FakeTMDB()
+            .client()
+            .full_title(
+                media_type="film",  # type: ignore[arg-type]
+                tmdb_id=1,
+                watch_region="US",
+            )
+        )
 
 
 def test_title_with_details_one_call_returns_title_and_details() -> None:
@@ -648,23 +635,7 @@ def test_title_with_details_one_call_returns_title_and_details() -> None:
     }
     assert details == {"runtime_minutes": 128, "cast": ["Star"]}
     assert fake.count("/movie/101") == 1
-
-
-def test_title_with_details_writes_title_details_cache() -> None:
-    fake = FakeTMDB()
-    fake.ok(
-        "/movie/101",
-        {"id": 101, "release_date": "2020-01-01", "runtime": 128, "credits": {}},
-    )
-
-    client = fake.client()
-    run(client.title_with_details(media_type="movie", tmdb_id=101))
-    details = run(client.title_details(media_type="movie", tmdb_id=101))
-
-    assert details == {"runtime_minutes": 128, "cast": []}
-    # title_with_details already fetched and cached this id's details; the
-    # later title_details() call must be a cache hit, not a second request.
-    assert fake.count("/movie/101") == 1
+    assert fake.params_for("/movie/101")["append_to_response"] == "credits"
 
 
 def test_title_with_details_404_returns_none() -> None:
@@ -722,12 +693,9 @@ def test_is_genre_resolved_normalizes_like_the_query_does() -> None:
     assert not tmdb.is_genre_resolved("movie", "sciencefiction")
 
 
-def test_watch_providers_splits_monetization() -> None:
-    fake = FakeTMDB()
-    fake.ok(
-        "/movie/438631/watch/providers",
+def test_availability_splits_monetization() -> None:
+    avail = _availability(
         {
-            "id": 438631,
             "results": {
                 "US": {
                     "link": "https://www.themoviedb.org/movie/438631/watch",
@@ -748,15 +716,10 @@ def test_watch_providers_splits_monetization() -> None:
                 },
                 "GB": {"link": "https://example.test/gb", "flatrate": []},
             },
-        },
+        }
     )
 
-    avail = run(
-        fake.client().watch_providers(
-            media_type="movie", tmdb_id=438631, watch_region="US"
-        )
-    )
-
+    assert avail is not None
     assert avail["link"] == "https://www.themoviedb.org/movie/438631/watch"
     assert avail["flatrate"] == [
         {
@@ -769,24 +732,10 @@ def test_watch_providers_splits_monetization() -> None:
     assert avail["buy"] == []
 
 
-def test_watch_providers_unknown_region_is_empty() -> None:
-    fake = FakeTMDB()
-    fake.ok("/movie/1/watch/providers", {"id": 1, "results": {}})
-    avail = run(
-        fake.client().watch_providers(media_type="movie", tmdb_id=1, watch_region="US")
-    )
+def test_availability_with_no_region_rows_is_empty() -> None:
+    avail = _availability({"results": {}})
+
     assert avail == {"link": None, "flatrate": [], "rent": [], "buy": []}
-
-
-def test_watch_providers_404_is_empty() -> None:
-    fake = FakeTMDB()
-    fake.queue(
-        "/movie/1/watch/providers", httpx2.Response(404, json={"success": False})
-    )
-    avail = run(
-        fake.client().watch_providers(media_type="movie", tmdb_id=1, watch_region="US")
-    )
-    assert avail["flatrate"] == []
 
 
 def test_watch_provider_list_merges_movie_and_tv() -> None:

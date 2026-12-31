@@ -12,10 +12,10 @@ import {
 export type Verdict =
   "liked" | "disliked" | "seen" | "not_interested" | "want_to_watch"
 
-// The four judgments, set from title-card.tsx's judgment control and pictured
-// on the landing page — want_to_watch is deliberately not one of these, since
-// it has its own always-visible bookmark control. Order matches
-// title_verdicts' check constraint
+// The four judgments, set from title-card.tsx's judgment control and
+// title-window.tsx's buttons, and pictured on the landing page — want_to_watch
+// is deliberately not one of these, since it has its own always-visible
+// bookmark control. Order matches title_verdicts' check constraint
 // (supabase/migrations/20260903002450_verdicts.sql). Here rather than in
 // title-card.tsx so the landing page can show them without loading the card.
 export const JUDGMENTS: {
@@ -28,6 +28,46 @@ export const JUDGMENTS: {
   { value: "seen", label: "Seen", icon: Eye },
   { value: "not_interested", label: "Not interested", icon: Ban },
 ]
+
+// What a card or the details window shows for a title's verdict. locked: a
+// rated title can't be saved or rated differently until its rating is
+// cleared, and nothing can be pressed while a write is in flight — the
+// gateway's upsert guard rejects a judgment written over another anyway
+// (ARCHITECTURE.md). Clearing stays open while locked; only pending stops it.
+export function verdictState(
+  verdict: Verdict | undefined,
+  pending: boolean | undefined,
+) {
+  const judgment = JUDGMENTS.find((j) => j.value === verdict)
+  return {
+    saved: verdict === "want_to_watch",
+    judgment,
+    locked: Boolean(pending) || judgment != null,
+  }
+}
+
+// The save control's one rule, on a card's bookmark and the details window's
+// button alike: a second press unsaves.
+export function toggleSave(
+  pick: { tmdb_id: number; media_type: "movie" | "tv" },
+  verdict: Verdict | undefined,
+  onSetVerdict: (
+    tmdbId: number,
+    mediaType: "movie" | "tv",
+    verdict: Verdict,
+  ) => void,
+  onClearVerdict: (
+    tmdbId: number,
+    mediaType: "movie" | "tv",
+    expectedVerdict: Verdict,
+  ) => void,
+) {
+  if (verdict === "want_to_watch") {
+    onClearVerdict(pick.tmdb_id, pick.media_type, "want_to_watch")
+  } else {
+    onSetVerdict(pick.tmdb_id, pick.media_type, "want_to_watch")
+  }
+}
 
 export interface VerdictEntry {
   tmdb_id: number

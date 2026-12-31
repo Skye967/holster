@@ -589,8 +589,8 @@ func TestAgentPickWatchLinkSurvivesANilRoundTrip(t *testing.T) {
 	}
 }
 
-// A show's facts pass through from /titles; a chat pick, or a movie's null,
-// leaves the keys out rather than sending nulls.
+// A show's facts pass through; a movie's null, or no keys at all, leaves the
+// keys out rather than sending nulls.
 func TestAgentPickCarriesShowFactsOnlyWhenSent(t *testing.T) {
 	cases := []struct {
 		name, in string
@@ -598,7 +598,7 @@ func TestAgentPickCarriesShowFactsOnlyWhenSent(t *testing.T) {
 		absent   []string
 	}{
 		{"show", `{"seasons":4,"status":"Ended"}`, []string{`"seasons":4`, `"status":"Ended"`}, nil},
-		{"chat pick", `{}`, nil, []string{`"seasons"`, `"status"`}},
+		{"no keys", `{}`, nil, []string{`"seasons"`, `"status"`}},
 		{"movie", `{"seasons":null,"status":null}`, nil, []string{`"seasons"`, `"status"`}},
 	}
 	for _, tc := range cases {

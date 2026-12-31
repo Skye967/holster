@@ -4,13 +4,13 @@ import { useAuth } from "@clerk/nextjs"
 import { XIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
+import { BrowseDialogContent } from "@/components/browse/browse-dialog"
 import { useChatSession } from "@/components/chat/chat-session-provider"
 import { TitleCard, type VerdictProps } from "@/components/chat/title-card"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogClose,
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
@@ -78,16 +78,11 @@ export function AllResultsDialog(props: SearchProps & VerdictProps) {
           </Button>
         }
       />
-      {/* Full-screen below sm. A fixed height, not a max, so the dialog
-          doesn't jump when a page's skeletons turn into cards. Its own close
-          button, in the header, because the built-in one is too small to be
-          a phone's only way out. */}
-      <DialogContent
-        showCloseButton={false}
-        className="flex h-dvh max-w-none flex-col gap-0 rounded-none p-0 sm:h-[85vh] sm:max-w-[min(64rem,calc(100%-2rem))] sm:rounded-xl"
-      >
+      {/* Its own close button, in the header, because the built-in one is
+          too small to be a phone's only way out. */}
+      <BrowseDialogContent className="sm:h-[85vh] sm:max-w-[min(64rem,calc(100%-2rem))]">
         <ResultsBrowser {...props} />
-      </DialogContent>
+      </BrowseDialogContent>
     </Dialog>
   )
 }
