@@ -1,6 +1,15 @@
+import { ArrowUpRight } from "lucide-react"
 import Image from "next/image"
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLinkItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+
 import type { AgentPick, AgentProvider } from "@/lib/chat-socket"
+import { serviceLinks } from "@/lib/service-links"
 import {
   CARD_LOGO_LIMIT,
   POSTER_LOGO_LIMIT,
@@ -70,36 +79,6 @@ function ProviderLogo({
   )
 }
 
-// No price anywhere: TMDB's watch-provider data says where a title can be
-// rented, never for how much. One link for the words and every store, all to
-// the same watch page, so it is one stop for a screen reader and one target
-// for a thumb rather than a row of 24px ones. Plain when TMDB gave no usable
-// page.
-function RentLink({
-  watchLink,
-  className,
-  children,
-}: {
-  watchLink: string | null
-  className: string
-  children: React.ReactNode
-}) {
-  if (!watchLink) return <div className={className}>{children}</div>
-  return (
-    <a
-      href={watchLink}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cn(
-        className,
-        "rounded-md underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50",
-      )}
-    >
-      {children}
-    </a>
-  )
-}
-
 // The logos of the services a title streams on, then "+2" for the rest: a
 // chat card's list items, or a watchlist card's spans, since that card is a
 // button, which holds only inline content.
@@ -147,15 +126,12 @@ export function CardWhereToWatch({ pick }: { pick: AgentPick }) {
       return <p className={text}>{NONE_TEXT}</p>
     case "rent":
       return (
-        <RentLink
-          watchLink={pick.watch_link}
-          className={cn(text, "-my-2.5 w-fit max-w-full gap-1.5 py-2.5")}
-        >
+        <div className={cn(text, "gap-1.5")}>
           <span className="shrink-0">Rent or buy</span>
           {where.stores.map((p, i) => (
             <ProviderLogo key={`${p.provider_id}-${i}`} provider={p} />
           ))}
-        </RentLink>
+        </div>
       )
     case "streaming":
       return (
@@ -215,6 +191,56 @@ function NamedProviders({ providers }: { providers: AgentProvider[] }) {
   )
 }
 
+// A details window heading that opens the listed services, in a new tab:
+// a bubble with a link per service, so a tap on the heading only offers to
+// leave, and the logos below it are only pictures. Plain text when none of
+// the services are on SERVICES. The bubble is wider than the heading, so it
+// sizes to its lines, and base-ui flips it above the heading when there is
+// no room below. Each line is a real link the user taps, not a script that
+// opens one, which a phone may keep in the browser rather than hand to the
+// service's app.
+function OpenServices({
+  label,
+  plainLabel,
+  providers,
+}: {
+  label: string
+  plainLabel: string
+  providers: AgentProvider[]
+}) {
+  const links = serviceLinks(providers)
+  const text = "text-sm text-muted-foreground"
+  if (links.length === 0) return <p className={text}>{plainLabel}</p>
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className={cn(
+          text,
+          "-my-3 flex w-fit items-center gap-1 rounded-md py-3 underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:text-foreground sm:-my-1 sm:py-1",
+        )}
+      >
+        {label}
+        <ArrowUpRight className="size-3.5" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-auto">
+        {links.map((link) => (
+          <DropdownMenuLinkItem
+            key={link.url}
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            closeOnClick
+            className="min-h-11 cursor-pointer px-2.5 sm:min-h-8"
+          >
+            Open {link.name}
+            <ArrowUpRight className="size-3.5" aria-hidden />
+          </DropdownMenuLinkItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 // The details window's version: every service, each logo with its name.
 export function WindowWhereToWatch({ pick }: { pick: AgentPick }) {
   const where = whereToWatch(pick)
@@ -226,18 +252,23 @@ export function WindowWhereToWatch({ pick }: { pick: AgentPick }) {
       return <p className={text}>{NONE_TEXT}</p>
     case "rent":
       return (
-        <RentLink
-          watchLink={pick.watch_link}
-          className="-m-1 block space-y-2 p-1"
-        >
-          <span className={cn(text, "block")}>Rent or buy</span>
+        <div className="space-y-2">
+          <OpenServices
+            label="Rent or buy"
+            plainLabel="Rent or buy"
+            providers={where.stores}
+          />
           <NamedProviders providers={where.stores} />
-        </RentLink>
+        </div>
       )
     case "streaming":
       return (
         <div className="space-y-2">
-          <p className={text}>On your services</p>
+          <OpenServices
+            label="Open in your services"
+            plainLabel="On your services"
+            providers={where.shown}
+          />
           <NamedProviders providers={where.shown} />
         </div>
       )
