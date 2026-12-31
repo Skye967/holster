@@ -11,6 +11,10 @@ function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
 }
 
+// Links triggers placed outside a Dialog to it: pass the same handle to the
+// Dialog and to each DialogTrigger.
+const createDialogHandle = DialogPrimitive.createHandle
+
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />
 }
@@ -146,6 +150,7 @@ function DialogDescription({
 }
 
 export {
+  createDialogHandle,
   Dialog,
   DialogClose,
   DialogContent,

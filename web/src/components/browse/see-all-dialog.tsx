@@ -8,6 +8,7 @@ import {
   BrowseDialogContent,
   BrowseDialogLayout,
 } from "@/components/browse/browse-dialog"
+import { POSTER_GRID_CLASS } from "@/components/browse/card-row"
 import { LoadError } from "@/components/browse/load-error"
 import { PosterCard, PosterCardSkeleton } from "@/components/browse/poster-card"
 import type { VerdictProps } from "@/components/chat/title-card"
@@ -29,10 +30,6 @@ interface SeeAllProps extends VerdictProps {
   guestProviders: number[] | null
 }
 
-// Three columns on a phone; from sm, as many as fit at a row card's width.
-const GRID_CLASS =
-  "grid grid-cols-3 gap-3 sm:grid-cols-[repeat(auto-fill,8.75rem)] sm:justify-between"
-
 // The grid keys cards by title, and nothing guarantees a page holds no
 // repeated title.
 function dedupe(page: RowPage): RowPage {
@@ -42,21 +39,54 @@ function dedupe(page: RowPage): RowPage {
   return { ...page, cards: [...byKey.values()] }
 }
 
-// The tile at a row's end, and the dialog it opens: everything the row
-// matches, in the row's own order, a page at a time.
+// The tile at a row's end, as tall as a card's poster. It opens the Dialog
+// around it, or the one given the same handle.
+export function SeeAllTile({
+  heading,
+  handle,
+}: {
+  heading: string
+  handle?: React.ComponentProps<typeof DialogTrigger>["handle"]
+}) {
+  return (
+    <DialogTrigger
+      handle={handle}
+      aria-label={`See all ${heading}`}
+      className="flex aspect-2/3 w-full flex-col items-center justify-center gap-2 rounded-md border text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <ArrowRight className="size-5" aria-hidden />
+      See all
+    </DialogTrigger>
+  )
+}
+
+// The window a row's "See all" opens, wide enough for a grid of cards.
+export function SeeAllContent({
+  finalFocus,
+  children,
+}: {
+  finalFocus?: React.ComponentProps<typeof BrowseDialogContent>["finalFocus"]
+  children: React.ReactNode
+}) {
+  return (
+    <BrowseDialogContent
+      finalFocus={finalFocus}
+      className="sm:h-[85vh] sm:max-w-[min(64rem,calc(100%-2rem))]"
+    >
+      {children}
+    </BrowseDialogContent>
+  )
+}
+
+// A browse row's "See all": everything the row matches, in the row's own
+// order, a page at a time.
 export function SeeAllDialog(props: SeeAllProps) {
   return (
     <Dialog>
-      <DialogTrigger
-        aria-label={`See all ${props.heading}`}
-        className="flex aspect-2/3 w-full flex-col items-center justify-center gap-2 rounded-md border text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <ArrowRight className="size-5" aria-hidden />
-        See all
-      </DialogTrigger>
-      <BrowseDialogContent className="sm:h-[85vh] sm:max-w-[min(64rem,calc(100%-2rem))]">
+      <SeeAllTile heading={props.heading} />
+      <SeeAllContent>
         <RowBrowser {...props} />
-      </BrowseDialogContent>
+      </SeeAllContent>
     </Dialog>
   )
 }
@@ -164,7 +194,7 @@ function RowBrowser({
         current.cards.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nothing on this page.</p>
         ) : (
-          <div className={GRID_CLASS}>
+          <div className={POSTER_GRID_CLASS}>
             {current.cards.map((card) => (
               <PosterCard
                 key={verdictKey(card.tmdb_id, card.media_type)}
@@ -178,7 +208,7 @@ function RowBrowser({
       ) : error ? (
         <LoadError text={error.text} onRetry={retry} />
       ) : (
-        <div aria-hidden className={GRID_CLASS}>
+        <div aria-hidden className={POSTER_GRID_CLASS}>
           {Array.from({ length: ROW_SIZE }).map((_, i) => (
             <PosterCardSkeleton key={i} />
           ))}

@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test"
 
 import type { AgentProvider } from "./chat-socket"
-import { CARD_LOGO_LIMIT, showFacts, whereToWatch } from "./title-facts"
+import {
+  CARD_LOGO_LIMIT,
+  isRated,
+  showFacts,
+  whereToWatch,
+} from "./title-facts"
 
 function provider(id: number, logo = true): AgentProvider {
   return {
@@ -101,5 +106,13 @@ describe("showFacts", () => {
   test("a movie, or a status with no count, says nothing", () => {
     expect(showFacts({})).toBeNull()
     expect(showFacts({ status: "Ended" })).toBeNull()
+  })
+})
+
+describe("whether a title shows a rating", () => {
+  test("a 0.0 average is no rating, not the worst one", () => {
+    expect(isRated({ vote_average: 0 })).toBe(false)
+    expect(isRated({ vote_average: 0.5 })).toBe(true)
+    expect(isRated({ vote_average: 7.3 })).toBe(true)
   })
 })

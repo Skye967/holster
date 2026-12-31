@@ -1,71 +1,116 @@
 "use client"
 
 import { useAuth } from "@clerk/nextjs"
-import { useCallback, useEffect, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
-import { TitleCard } from "@/components/chat/title-card"
+import { BrowseDialogLayout } from "@/components/browse/browse-dialog"
+import {
+  CardRow,
+  POSTER_GRID_CLASS,
+  RowItem,
+} from "@/components/browse/card-row"
+import { SeeAllContent, SeeAllTile } from "@/components/browse/see-all-dialog"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
+import {
+  createDialogHandle,
+  Dialog,
+  DialogTrigger,
+} from "@/components/ui/dialog"
+import {
+  UnavailableCard,
+  WatchlistCard,
+  WatchlistCardSkeleton,
+  type FallbackFocus,
+} from "@/components/watchlist/watchlist-card"
 import { useRowStatus } from "@/hooks/use-row-status"
 import type { AgentPick } from "@/lib/chat-socket"
 import {
-  GATEWAY_CALL_TIMEOUT_MS,
-  gatewayErrorText,
-  gatewayFetch,
-  withTimeout,
-} from "@/lib/gateway"
-import {
-  VERDICT_LOCKED_TEXT,
-  VERDICT_STALE_TEXT,
-  VerdictLockedError,
-  VerdictStaleError,
+  deleteVerdict,
+  putVerdict,
+  SAVE_FAILED_TEXT,
+  verdictErrorText,
   verdictKey,
-  verdictUrl,
   type Verdict,
 } from "@/lib/verdicts"
-import { fetchWatchlist } from "@/lib/watchlist"
+import {
+  WATCHLIST_ROW_SIZE,
+  fetchWatchlist,
+  groupByRow,
+  planWatchlist,
+  splitByType,
+  type WatchlistLayout,
+  type WatchlistRow,
+} from "@/lib/watchlist"
 
-// A saved title whose base TMDB lookup failed or no longer resolves
-// (pick.unavailable — gateway/chat.go's agentPick.Unavailable).
-// title_verdicts is stored data, which degrades rather than fails
-// (ARCHITECTURE.md's Failure rules), so the row still has to appear with a way to clear it,
-// not vanish — kept as its own small component rather than teaching
-// TitleCard (shared with chat) a degraded-data branch it otherwise has no
-// use for.
-function UnavailableRow({
-  pending,
-  error,
-  onRemove,
-}: {
-  pending: boolean
-  error?: string
-  onRemove: () => void
-}) {
-  return (
-    <div className="flex w-64 shrink-0 flex-col gap-3 rounded-lg border p-4">
-      <p className="text-sm text-muted-foreground">
-        Can&apos;t load this title right now — try reloading.
-      </p>
-      <Button variant="outline" size="sm" disabled={pending} onClick={onRemove}>
-        Remove
-      </Button>
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
-  )
+// What the page shows of the layout held for the visit: the grid, or the
+// rows of the list (or of the side picked on the switch, in a split one)
+// with their titles as the list now stands.
+type ListView =
+  | { kind: "grid" }
+  | {
+      kind: "rows"
+      rows: WatchlistRow[]
+      byRow: Map<string, AgentPick[]>
+      split: {
+        shown: "movie" | "tv"
+        movieCount: number
+        showCount: number
+      } | null
+    }
+
+type RenderCard = (
+  pick: AgentPick,
+  options?: { fallbackFocus?: FallbackFocus; eager?: boolean },
+) => React.ReactNode
+
+// Keyed by the last signed-in user, so signing in as someone else while the
+// page is open starts a new visit: their list, loaded and laid out afresh.
+// A userId that goes null (signed out in another tab, or a pending session)
+// keeps the list on screen, and its writes fail with the session-expired
+// text. The key changes once on first load, from "" to the user, in the
+// same render pass and before any load starts.
+export function WatchlistView() {
+  const { userId } = useAuth()
+  const [owner, setOwner] = useState(userId)
+  if (userId && userId !== owner) setOwner(userId)
+  return <WatchlistList key={owner ?? ""} />
 }
 
-export function WatchlistView() {
+function WatchlistList() {
   const { getToken, isLoaded } = useAuth()
   const [items, setItems] = useState<AgentPick[] | null>(null)
+  // Chosen from the list as it loads and held for the visit, so removing a
+  // title only takes its cards away: rows keep their order, and a list that
+  // drops to watchlist.ts's GRID_LIMIT keeps its rows until the next visit.
+  const [layout, setLayout] = useState<WatchlistLayout | null>(null)
+  // The side of the switch picked during the visit; null until one is, which
+  // shows the layout's opening side.
+  const [side, setSide] = useState<"movie" | "tv" | null>(null)
   const [loadError, setLoadError] = useState(false)
-  const { status: rowStatus, setPending, setFailure } = useRowStatus()
+  const { status: rowStatus, setPending, setFailure, clear } = useRowStatus()
+  const listRef = useRef<HTMLElement>(null)
 
+  // Loads once a visit, per signed-in user (WatchlistView's key): the layout
+  // is planned from the list as it arrives, and a second load would plan it
+  // again mid-visit. So unlike browse-view.tsx's and chat-socket.ts's
+  // effects, a new getToken doesn't load again; the latest one is still the
+  // one used.
+  const load = useEffectEvent(() => fetchWatchlist(getToken))
   useEffect(() => {
     if (!isLoaded) return
     let cancelled = false
-    fetchWatchlist(getToken)
+    load()
       .then((data) => {
-        if (!cancelled) setItems(data)
+        if (cancelled) return
+        setItems(data)
+        setLayout(planWatchlist(data))
       })
       .catch(() => {
         if (!cancelled) setLoadError(true)
@@ -73,111 +118,107 @@ export function WatchlistView() {
     return () => {
       cancelled = true
     }
-  }, [isLoaded, getToken])
+  }, [isLoaded])
 
-  // Clears a title_verdicts row — the shared action behind both the
-  // bookmark's "remove from watchlist" and an UnavailableRow's "Remove".
-  // Deliberately non-optimistic, unlike use-verdicts.ts's writeVerdict: there
-  // the mutated element is an icon flipping in place with an obvious spot to
-  // show a rollback error; here the whole card leaves the grid, which would
-  // need index-preserving reinsertion just to show one. Simpler to disable
-  // the row while in flight and remove it only once the gateway confirms —
-  // one extra round trip's latency, no new failure mode.
-  // Takes only (tmdbId, mediaType) — fewer parameters than TitleCard's
-  // onClearVerdict type, which TypeScript allows a function value to omit.
-  // Every row in this view is want_to_watch (line ~215 below), so the
-  // gateway's required ?expect= is hardcoded rather than threaded in: the
-  // judgment scope (title-card.tsx's "Clear rating") never renders for a
-  // want_to_watch card, so there's never another value this could be.
+  // Runs one of the writes below. Success leaves the title pending on
+  // purpose: WatchlistCard relies on it so that no copy of the title opens
+  // while it leaves, and dropItem ends it.
+  const write = useCallback(
+    async (
+      tmdbId: number,
+      mediaType: "movie" | "tv",
+      send: () => Promise<void>,
+      fallback: string,
+    ) => {
+      const key = verdictKey(tmdbId, mediaType)
+      setPending(key)
+      try {
+        await send()
+        return true
+      } catch (err) {
+        setFailure(key, verdictErrorText(err, fallback))
+        return false
+      }
+    },
+    [setPending, setFailure],
+  )
+
+  // Clears a title_verdicts row: the details window's "Save to watchlist",
+  // pressed again, and an UnavailableCard's "Remove". Deliberately
+  // non-optimistic, unlike use-verdicts.ts's writeVerdict: the title leaves
+  // every row and its window closes, which would need putting back in place
+  // just to show a failure. So the window's buttons are disabled while in
+  // flight, and this resolves true once the gateway confirms; the card then
+  // closes its window and calls dropItem. A failure resolves false and shows
+  // in the window, which stays open.
+  // Every title here is want_to_watch, so the gateway's required ?expect= is
+  // fixed rather than passed in: the window offers "Clear rating" only on a
+  // judgment, which no title here has.
   const removeItem = useCallback(
-    async (tmdbId: number, mediaType: "movie" | "tv") => {
-      const key = verdictKey(tmdbId, mediaType)
-      setPending(key)
-      try {
-        const signal = AbortSignal.timeout(GATEWAY_CALL_TIMEOUT_MS)
-        const res = await withTimeout(
-          gatewayFetch(
-            verdictUrl(mediaType, tmdbId, "want_to_watch"),
-            { method: "DELETE", signal },
-            getToken,
-          ),
-          GATEWAY_CALL_TIMEOUT_MS,
-        )
-        // 409 here means errVerdictStale (verdicts.go): the row is still
-        // want_to_watch elsewhere in its lifecycle but no longer matches
-        // what this row believed — e.g. judged from another tab between this
-        // page's load and this click. Non-optimistic already keeps the row
-        // in place until the gateway confirms, so this can't silently drift;
-        // it's still worth its own message rather than the generic one.
-        if (res.status === 409) throw new VerdictStaleError()
-        if (!res.ok) throw new Error(`status ${res.status}`)
-        setItems(
-          (prev) =>
-            prev?.filter((p) => verdictKey(p.tmdb_id, p.media_type) !== key) ??
-            prev,
-        )
-      } catch (err) {
-        setFailure(
-          key,
-          gatewayErrorText(
-            err,
-            err instanceof VerdictStaleError
-              ? VERDICT_STALE_TEXT
-              : "Couldn't remove that — try again",
-          ),
-        )
-      }
-    },
-    [getToken, setPending, setFailure],
+    (tmdbId: number, mediaType: "movie" | "tv") =>
+      write(
+        tmdbId,
+        mediaType,
+        () => deleteVerdict(tmdbId, mediaType, "want_to_watch", getToken),
+        "Couldn't remove that — try again",
+      ),
+    [write, getToken],
   )
 
-  // Locks a judgment in place — the same write use-verdicts.ts
-  // makes, reachable here too since a watchlist row also carries the
-  // smaller judgment control. want_to_watch never appears as a target: the
-  // bookmark (verdict="want_to_watch" on every row here) only ever clears.
+  // Rates a title from its details window, the same write use-verdicts.ts
+  // makes, resolving as removeItem does. want_to_watch never arrives here:
+  // "Save to watchlist" on a saved title clears instead (verdicts.ts's
+  // toggleSave). A judgment (e.g. "seen") replaces want_to_watch
+  // server-side — a verdict is one row, one value — so the title leaves the
+  // watchlist the same way a removal does.
   const setJudgment = useCallback(
-    async (tmdbId: number, mediaType: "movie" | "tv", verdict: Verdict) => {
-      const key = verdictKey(tmdbId, mediaType)
-      setPending(key)
-      try {
-        const signal = AbortSignal.timeout(GATEWAY_CALL_TIMEOUT_MS)
-        const res = await withTimeout(
-          gatewayFetch(
-            verdictUrl(mediaType, tmdbId),
-            {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ verdict }),
-              signal,
-            },
-            getToken,
-          ),
-          GATEWAY_CALL_TIMEOUT_MS,
-        )
-        if (res.status === 409) throw new VerdictLockedError()
-        if (!res.ok) throw new Error(`status ${res.status}`)
-        // A judgment (e.g. "seen") doesn't clear want_to_watch server-side —
-        // a verdict is one row, one value — so the row leaves the
-        // watchlist the same way a bookmark-clear does.
-        setItems(
-          (prev) =>
-            prev?.filter((p) => verdictKey(p.tmdb_id, p.media_type) !== key) ??
-            prev,
-        )
-      } catch (err) {
-        setFailure(
-          key,
-          gatewayErrorText(
-            err,
-            err instanceof VerdictLockedError
-              ? VERDICT_LOCKED_TEXT
-              : "Couldn't save that — try again",
-          ),
-        )
-      }
-    },
-    [getToken, setPending, setFailure],
+    (tmdbId: number, mediaType: "movie" | "tv", verdict: Verdict) =>
+      write(
+        tmdbId,
+        mediaType,
+        () => putVerdict(tmdbId, mediaType, verdict, getToken),
+        SAVE_FAILED_TEXT,
+      ),
+    [write, getToken],
   )
+
+  // Ends a successful write's pending too (see WatchlistCard): every copy of
+  // the title leaves in this same update.
+  const dropItem = useCallback(
+    (tmdbId: number, mediaType: "movie" | "tv") => {
+      const key = verdictKey(tmdbId, mediaType)
+      setItems(
+        (prev) =>
+          prev?.filter((p) => verdictKey(p.tmdb_id, p.media_type) !== key) ??
+          prev,
+      )
+      clear(key)
+    },
+    [clear],
+  )
+
+  // Grouped again only when the list or the side changes, and only the side
+  // shown; the switch's counts need both.
+  const view = useMemo((): ListView | null => {
+    if (!items || !layout) return null
+    if (layout.kind === "grid") return { kind: "grid" }
+    if (layout.kind === "rows") {
+      return {
+        kind: "rows",
+        rows: layout.rows,
+        byRow: groupByRow(items),
+        split: null,
+      }
+    }
+    const shown = side ?? layout.opening
+    const { movies, shows } = splitByType(items)
+    return {
+      kind: "rows",
+      rows: shown === "movie" ? layout.movies : layout.shows,
+      byRow: groupByRow(shown === "movie" ? movies : shows),
+      split: { shown, movieCount: movies.length, showCount: shows.length },
+    }
+  }, [items, layout, side])
 
   if (loadError) {
     return (
@@ -187,51 +228,259 @@ export function WatchlistView() {
     )
   }
 
-  if (!items) {
+  if (!items || !view) {
+    // The layout isn't known until the list arrives, so posters in a grid.
     return (
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-4">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <Skeleton key={i} className="aspect-2/3 w-64" />
+      <div aria-hidden className={POSTER_GRID_CLASS}>
+        {Array.from({ length: 12 }).map((_, i) => (
+          <WatchlistCardSkeleton key={i} />
         ))}
       </div>
     )
   }
 
-  if (items.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Nothing saved yet — bookmark a title to see it here.
-      </p>
+  // fallbackFocus defaults to the page's list; a "See all" window passes its
+  // own body. eager loads the poster at once, for the cards in view when the
+  // page opens: all of a grid and the first row, as browse-view.tsx does for
+  // its first row. Every prop but the title's status is the same from render to
+  // render, so the memoized cards redraw only when their own status changes.
+  const renderCard: RenderCard = (
+    pick,
+    { fallbackFocus = listRef, eager = false } = {},
+  ) => {
+    const status = rowStatus[verdictKey(pick.tmdb_id, pick.media_type)]
+    return pick.unavailable ? (
+      <UnavailableCard
+        pick={pick}
+        pending={status?.pending ?? false}
+        error={status?.error}
+        onRemove={removeItem}
+        onDrop={dropItem}
+        fallbackFocus={fallbackFocus}
+      />
+    ) : (
+      <WatchlistCard
+        pick={pick}
+        pending={status?.pending ?? false}
+        error={status?.error}
+        onSetVerdict={setJudgment}
+        onClearVerdict={removeItem}
+        onDrop={dropItem}
+        onClearStatus={clear}
+        fallbackFocus={fallbackFocus}
+        eager={eager}
+      />
     )
   }
 
+  const split = view.kind === "rows" ? view.split : null
+
+  // tabIndex -1: where focus goes when the card it was in leaves the page,
+  // so the empty message sits inside it too, for the last one. Named, so a
+  // screen reader says where focus has landed.
+  //
+  // GenreRows stays mounted when the list or a side empties, with the
+  // message beside it rather than in its place: each emptied row still holds
+  // its "See all" Dialog, which closes itself if open and then focuses this
+  // list (GenreRow).
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-4">
-      {items.map((pick) => {
-        const key = verdictKey(pick.tmdb_id, pick.media_type)
-        const status = rowStatus[key]
-        if (pick.unavailable) {
-          return (
-            <UnavailableRow
-              key={key}
-              pending={status?.pending ?? false}
-              error={status?.error}
-              onRemove={() => removeItem(pick.tmdb_id, pick.media_type)}
-            />
-          )
-        }
-        return (
-          <TitleCard
-            key={key}
-            pick={pick}
-            verdict="want_to_watch"
-            pending={status?.pending}
-            error={status?.error}
-            onSetVerdict={setJudgment}
-            onClearVerdict={removeItem}
-          />
+    <section
+      ref={listRef}
+      tabIndex={-1}
+      aria-label="Watchlist"
+      className="outline-none"
+    >
+      {items.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          Nothing saved yet — bookmark a title to see it here.
+        </p>
+      )}
+      {view.kind === "grid" ? (
+        items.length > 0 && (
+          <div className={POSTER_GRID_CLASS}>
+            {items.map((pick) => (
+              <div key={verdictKey(pick.tmdb_id, pick.media_type)}>
+                {renderCard(pick, { eager: true })}
+              </div>
+            ))}
+          </div>
         )
-      })}
+      ) : (
+        <>
+          {split && items.length > 0 && (
+            <>
+              <div
+                role="group"
+                aria-label="Movies or shows"
+                className="mb-6 inline-flex gap-1 rounded-lg border p-1"
+              >
+                <Button
+                  variant={split.shown === "movie" ? "default" : "ghost"}
+                  className="h-11 sm:h-8"
+                  aria-pressed={split.shown === "movie"}
+                  onClick={() => setSide("movie")}
+                >
+                  Movies {split.movieCount}
+                </Button>
+                <Button
+                  variant={split.shown === "tv" ? "default" : "ghost"}
+                  className="h-11 sm:h-8"
+                  aria-pressed={split.shown === "tv"}
+                  onClick={() => setSide("tv")}
+                >
+                  Shows {split.showCount}
+                </Button>
+              </div>
+              {(split.shown === "movie"
+                ? split.movieCount
+                : split.showCount) === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {split.shown === "movie"
+                    ? "No movies saved."
+                    : "No shows saved."}
+                </p>
+              )}
+            </>
+          )}
+          {/* Remounts the rows when the side changes: both sides use the same
+              row ids, so a kept row would keep the other side's sideways
+              scroll. */}
+          <GenreRows
+            key={split?.shown}
+            rows={view.rows}
+            byRow={view.byRow}
+            renderCard={renderCard}
+            listRef={listRef}
+          />
+        </>
+      )}
+    </section>
+  )
+}
+
+// The rows in the order chosen at load. One emptied during the visit is
+// hidden by GenreRow itself, which stays mounted so a "See all" window open
+// over it can close properly.
+function GenreRows({
+  rows,
+  byRow,
+  renderCard,
+  listRef,
+}: {
+  rows: WatchlistRow[]
+  byRow: Map<string, AgentPick[]>
+  renderCard: RenderCard
+  listRef: FallbackFocus
+}) {
+  return (
+    <div className="space-y-6">
+      {rows.map((row, i) => (
+        <GenreRow
+          key={row.id}
+          row={row}
+          eager={i === 0}
+          titles={byRow.get(row.id) ?? []}
+          renderCard={renderCard}
+          listRef={listRef}
+        />
+      ))}
     </div>
+  )
+}
+
+// A row's newest WATCHLIST_ROW_SIZE titles. With "See all", a tile at its end
+// and a link by its heading open every title in it as a grid, from what the
+// page holds; base-ui returns focus to whichever of the two opened it. The
+// Dialog sits beside the row, joined to its triggers by a handle, not around
+// it: a Drawer inside a Dialog's root counts as nested, open or not, and a
+// nested one draws no backdrop. A card opened inside the grid is nested, so
+// closing it comes back to the grid.
+//
+// A row emptied during the visit renders nothing but keeps its Dialog: if
+// its "See all" window was open, the effect closes it, and with its triggers
+// gone, finalFocus focuses the page's list itself and returns false: given
+// the list, base-ui would move focus on to its first card, since a
+// tabIndex -1 container isn't tabbable.
+function GenreRow({
+  row,
+  eager,
+  titles,
+  renderCard,
+  listRef,
+}: {
+  row: WatchlistRow
+  eager: boolean
+  titles: AgentPick[]
+  renderCard: RenderCard
+  listRef: FallbackFocus
+}) {
+  const [handle] = useState(createDialogHandle)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const key = (pick: AgentPick) => verdictKey(pick.tmdb_id, pick.media_type)
+  const empty = titles.length === 0
+  useEffect(() => {
+    if (empty && handle.isOpen) handle.close()
+  }, [empty, handle])
+  return (
+    <>
+      {!empty && (
+        <CardRow
+          heading={row.heading}
+          aside={
+            row.seeAll && (
+              <DialogTrigger
+                handle={handle}
+                aria-label={`See all (${titles.length}) ${row.heading}`}
+                render={
+                  // Padded and pulled back by the same amount, so the tap
+                  // target grows without making this heading taller than the
+                  // others.
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="-my-2.5 h-11 px-0 sm:-my-1 sm:h-8"
+                  />
+                }
+              >
+                See all ({titles.length})
+              </DialogTrigger>
+            )
+          }
+        >
+          {titles.slice(0, WATCHLIST_ROW_SIZE).map((pick) => (
+            <RowItem key={key(pick)}>{renderCard(pick, { eager })}</RowItem>
+          ))}
+          {row.seeAll && (
+            <RowItem>
+              <SeeAllTile heading={row.heading} handle={handle} />
+            </RowItem>
+          )}
+        </CardRow>
+      )}
+      {row.seeAll && (
+        <Dialog handle={handle}>
+          <SeeAllContent
+            finalFocus={
+              empty
+                ? () => {
+                    listRef.current?.focus({ preventScroll: true })
+                    return false
+                  }
+                : true
+            }
+          >
+            <BrowseDialogLayout title={row.heading} bodyRef={bodyRef}>
+              <div className={POSTER_GRID_CLASS}>
+                {titles.map((pick) => (
+                  <div key={key(pick)}>
+                    {renderCard(pick, { fallbackFocus: bodyRef })}
+                  </div>
+                ))}
+              </div>
+            </BrowseDialogLayout>
+          </SeeAllContent>
+        </Dialog>
+      )}
+    </>
   )
 }

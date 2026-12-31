@@ -4,27 +4,21 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import type { VerdictProps } from "@/components/chat/title-card"
 import { useRowStatus } from "@/hooks/use-row-status"
-import {
-  GATEWAY_CALL_TIMEOUT_MS,
-  gatewayErrorText,
-  gatewayFetch,
-  withTimeout,
-} from "@/lib/gateway"
 import { signInHref } from "@/lib/guest"
 import {
-  VERDICT_LOCKED_TEXT,
-  VERDICT_STALE_TEXT,
-  VerdictLockedError,
-  VerdictStaleError,
+  deleteVerdict,
   fetchVerdicts,
+  putVerdict,
+  SAVE_FAILED_TEXT,
+  verdictErrorText,
   verdictKey,
-  verdictUrl,
   type Verdict,
 } from "@/lib/verdicts"
 
 // The caller's saves and ratings, and the writes that change them, shared by
 // chat and the browse page. guest is the server's own auth() result, passed
-// down. watchlist-view.tsx keeps its own writes, which are not optimistic.
+// down. watchlist-view.tsx makes the same writes through putVerdict and deleteVerdict, but not
+// optimistically.
 export function useVerdicts(guest: boolean): VerdictProps {
   const { getToken, isLoaded } = useAuth()
   const router = useRouter()
@@ -81,31 +75,15 @@ export function useVerdicts(guest: boolean): VerdictProps {
 
   // Shared by setVerdict/clearVerdict: optimistic update, then the write,
   // reverting on failure. Optimistic UI needs a rollback path (ARCHITECTURE.md's
-  // Failure rules).
-  //
-  // expectedVerdict only matters when verdict is undefined (a DELETE): it's
-  // the verdict this card is currently showing, sent as ?expect=<verdict> so
-  // the gateway only clears the row when it still matches — a
-  // compare-and-delete, the same idiom the PUT path's own conditional upsert
-  // already uses. See verdicts.go's saveVerdict for why: a stale client (a
-  // second tab that hasn't seen a write made elsewhere) then gets a safe
-  // no-op instead of erasing whatever's actually there now.
+  // Failure rules). verdict is the title's value once send has saved it,
+  // undefined for a clear.
   const writeVerdict = useCallback(
     async (
       tmdbId: number,
       mediaType: "movie" | "tv",
       verdict: Verdict | undefined,
-      expectedVerdict?: Verdict,
+      send: () => Promise<void>,
     ) => {
-      // expectedVerdict is only meaningless for a PUT (verdict set); a DELETE
-      // (verdict undefined) always needs it — the gateway's ?expect is
-      // required, and building the URL below with it missing would silently
-      // send the literal string "undefined" instead of failing loudly here.
-      if (verdict === undefined && expectedVerdict === undefined) {
-        throw new Error(
-          "writeVerdict: expectedVerdict is required to clear a verdict",
-        )
-      }
       // The card's save/rate icons stay visible for a guest — they're the
       // reason to sign in — and a tap goes to sign-in and back here, rather
       // than a disabled control with a tooltip nobody can hover on a phone.
@@ -132,42 +110,7 @@ export function useVerdicts(guest: boolean): VerdictProps {
       })
 
       try {
-        const signal = AbortSignal.timeout(GATEWAY_CALL_TIMEOUT_MS)
-        const res = await withTimeout(
-          gatewayFetch(
-            verdictUrl(
-              mediaType,
-              tmdbId,
-              verdict === undefined ? expectedVerdict : undefined,
-            ),
-            verdict === undefined
-              ? { method: "DELETE", signal }
-              : {
-                  method: "PUT",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ verdict }),
-                  signal,
-                },
-            getToken,
-          ),
-          GATEWAY_CALL_TIMEOUT_MS,
-        )
-        // 409 means the gateway rejected the write — a distinct case from a
-        // transient failure, since retrying can never succeed as-is. Two
-        // different causes share this status: a PUT hitting the judgment
-        // lock (verdicts.go's errVerdictLocked, code "verdict_locked") or a
-        // DELETE whose ?expect no longer matches (errVerdictStale, code
-        // "verdict_stale"). Read from the body's stable code, not inferred
-        // from which request this was — inferring from the HTTP method
-        // would silently misattribute the moment either path grows a second
-        // 409 cause.
-        if (res.status === 409) {
-          const body: { code?: string } = await res.json().catch(() => ({}))
-          if (body.code === "verdict_stale") throw new VerdictStaleError()
-          if (body.code === "verdict_locked") throw new VerdictLockedError()
-          throw new Error(`status 409, unrecognized code ${body.code}`)
-        }
-        if (!res.ok) throw new Error(`status ${res.status}`)
+        await send()
         setVerdictSuccess(key)
       } catch (err) {
         // Abandon the touch on failure, not just the optimistic value: if the
@@ -181,21 +124,10 @@ export function useVerdicts(guest: boolean): VerdictProps {
           else next[key] = previous
           return next
         })
-        setVerdictFailure(
-          key,
-          gatewayErrorText(
-            err,
-            err instanceof VerdictLockedError
-              ? VERDICT_LOCKED_TEXT
-              : err instanceof VerdictStaleError
-                ? VERDICT_STALE_TEXT
-                : "Couldn't save that — try again",
-          ),
-        )
+        setVerdictFailure(key, verdictErrorText(err, SAVE_FAILED_TEXT))
       }
     },
     [
-      getToken,
       guest,
       router,
       pathname,
@@ -207,13 +139,17 @@ export function useVerdicts(guest: boolean): VerdictProps {
 
   const onSetVerdict = useCallback(
     (tmdbId: number, mediaType: "movie" | "tv", verdict: Verdict) =>
-      writeVerdict(tmdbId, mediaType, verdict),
-    [writeVerdict],
+      writeVerdict(tmdbId, mediaType, verdict, () =>
+        putVerdict(tmdbId, mediaType, verdict, getToken),
+      ),
+    [writeVerdict, getToken],
   )
   const onClearVerdict = useCallback(
     (tmdbId: number, mediaType: "movie" | "tv", expectedVerdict: Verdict) =>
-      writeVerdict(tmdbId, mediaType, undefined, expectedVerdict),
-    [writeVerdict],
+      writeVerdict(tmdbId, mediaType, undefined, () =>
+        deleteVerdict(tmdbId, mediaType, expectedVerdict, getToken),
+      ),
+    [writeVerdict, getToken],
   )
 
   return { verdicts, verdictStatus, onSetVerdict, onClearVerdict }

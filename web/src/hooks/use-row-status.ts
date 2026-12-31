@@ -22,5 +22,15 @@ export function useRowStatus() {
     setStatus((prev) => ({ ...prev, [key]: { pending: false, error } }))
   }, [])
 
-  return { status, setPending, setSuccess, setFailure }
+  // Forgets a row's status, as if nothing had been tried.
+  const clear = useCallback((key: string) => {
+    setStatus((prev) => {
+      if (!(key in prev)) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }, [])
+
+  return { status, setPending, setSuccess, setFailure, clear }
 }

@@ -5,7 +5,7 @@ import type { TitleCardProps } from "@/components/chat/title-card"
 import { WindowWhereToWatch } from "@/components/chat/where-to-watch"
 import { Button } from "@/components/ui/button"
 import type { AgentPick } from "@/lib/chat-socket"
-import { formatRuntime, showFacts } from "@/lib/title-facts"
+import { formatRuntime, isRated, showFacts } from "@/lib/title-facts"
 import { cn } from "@/lib/utils"
 import { JUDGMENTS, toggleSave, verdictState } from "@/lib/verdicts"
 
@@ -31,9 +31,7 @@ export function TitleFacts({
       {pick.genre_names.length > 0 && (
         <span>{pick.genre_names.join(", ")}</span>
       )}
-      {/* TMDB gives an unrated title a 0.0 average, which would read as the
-          worst score rather than none. */}
-      {pick.vote_count > 0 && (
+      {isRated(pick) && (
         <span className="flex items-center gap-0.5">
           <Star className="size-[1em] fill-current" aria-hidden />
           {pick.vote_average.toFixed(1)}
@@ -46,8 +44,9 @@ export function TitleFacts({
 // The window's poster on the left from sm up, above below it, and the column
 // beside it. Shared with Browse's loading state, so the poster stays put when
 // the details arrive. Asked for at 256px, a chat card's width, so a window
-// opened from a chat card reuses the poster the card already loaded; Browse's
-// smaller cards load their own.
+// opened from a chat card reuses the poster the card already loaded. Browse's
+// and the watchlist's smaller cards match it at 1x and 3x; on a 2x screen they
+// load a smaller one (w=384 against 640), so the window loads its own.
 export function TitleWindowFrame({
   posterUrl,
   children,

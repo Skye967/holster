@@ -2,6 +2,8 @@ import type { AgentPick, AgentProvider } from "@/lib/chat-socket"
 
 // How many service logos a chat card's bottom row has room for, before "+2".
 export const CARD_LOGO_LIMIT = 4
+// The same for the watchlist's smaller cards.
+export const POSTER_LOGO_LIMIT = 3
 
 // What a card or the details window says about where to watch a title.
 //
@@ -38,6 +40,15 @@ export function whereToWatch(
     return { kind: "rent", stores: rent_on.slice(0, limit) }
   }
   return { kind: "none" }
+}
+
+// Whether a card or the details window shows a score: TMDB gives an unrated
+// title a 0.0 average, which would read as the worst score rather than none.
+// Read from the average, not vote_count: Browse's RowCard carries only the
+// average. TMDB's scores start at 0.5, so a title with votes has an average
+// above 0.
+export function isRated(title: { vote_average: number }): boolean {
+  return title.vote_average > 0
 }
 
 export function formatRuntime(minutes: number | null): string | null {

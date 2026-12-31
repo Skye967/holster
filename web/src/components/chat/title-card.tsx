@@ -88,11 +88,10 @@ export interface TitleCardProps {
   ) => void
 }
 
-// The MVP's main visual component, shared with "View all results" and the
-// watchlist view. Meant to sit in a horizontal snap-scroll row (see
-// chat-panel.tsx), which is why it has a fixed width rather than flexing to
-// its container; a row stretches its cards to one height, and the logo row
-// sits last so it lines up across them.
+// The MVP's main visual component, shared with "View all results". Meant to sit
+// in a horizontal snap-scroll row (see chat-panel.tsx), which is why it has a
+// fixed width rather than flexing to its container; a row stretches its cards
+// to one height, and the logo row sits last so it lines up across them.
 //
 // Verdict state and its mutations live in the caller (use-verdicts.ts), not
 // here — this stays a presentational component, and the same verdict map

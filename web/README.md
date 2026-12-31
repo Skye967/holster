@@ -13,7 +13,7 @@ Next.js frontend. TypeScript, Tailwind, shadcn/ui, Clerk for auth.
 | `/services`                 | Tick the streaming services you subscribe to                                                                                                         |
 | `/connections`              | Redirects to `/services`                                                                                                                             |
 | `/onboarding`               | The same picker: "Continue as guest", or an account with nothing ticked or a failed carry-over. `?services=` ticks the landing page's picks, unsaved |
-| `/watchlist`                | Titles you saved; a sign-in prompt for a guest                                                                                                       |
+| `/watchlist`                | Titles you saved: a grid up to 20, then genre rows, split into movies and shows from 15 of each; a sign-in prompt for a guest                        |
 | `/credits`                  | TMDB and JustWatch attribution                                                                                                                       |
 | `/signed-in`, `/signed-out` | Clerk's landings; carry a guest's picks in, clear the cookie                                                                                         |
 

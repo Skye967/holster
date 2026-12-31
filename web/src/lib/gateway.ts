@@ -23,9 +23,9 @@ export const SESSION_EXPIRED_TEXT = "Your session ended — reload the page"
 export const RATE_LIMITED_TEXT = "One moment — try again in a second."
 
 // Shared fallback for a gatewayFetch call's catch block. Not a general
-// error-to-text mapper: a call site with its own typed errors
-// (VerdictLockedError, VerdictStaleError) checks those first and passes the
-// result in as fallback.
+// error-to-text mapper: a call site with its own typed errors checks those
+// first and passes the result in as fallback, as verdicts.ts's
+// verdictErrorText does.
 export function gatewayErrorText(err: unknown, fallback: string): string {
   return err instanceof GatewaySessionExpiredError
     ? SESSION_EXPIRED_TEXT
