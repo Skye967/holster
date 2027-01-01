@@ -1,6 +1,7 @@
 import type { AgentPick } from "@/lib/chat-socket"
 import { gatewayFetch, type GetToken } from "@/lib/gateway"
-import type { RowEntry } from "@/lib/rows"
+import type { RowEntry, Side } from "@/lib/rows"
+import { verdictKey, type Verdict, type VerdictEntry } from "@/lib/verdicts"
 
 // No withTimeout/AbortSignal.timeout here, unlike verdicts.ts's fetchVerdicts
 // or subscriptions.ts's needsOnboarding — those endpoints are DB-only and
@@ -135,4 +136,62 @@ export function planWatchlist(items: AgentPick[]): WatchlistLayout {
     shows: planRows(shows),
     opening: items[0].media_type,
   }
+}
+
+// Whether a title belongs on a side of Browse. Mix holds both types.
+export function isOnSide(
+  title: Pick<AgentPick, "media_type">,
+  side: Side,
+): boolean {
+  if (side === "mix") return true
+  return title.media_type === (side === "movies" ? "movie" : "tv")
+}
+
+// Whether a title has left Browse's watchlist row, or is too new for it. change
+// is what the page has written for the title since it opened, and stored the
+// verdicts as they loaded (use-verdicts.ts).
+//
+// A removal or a rating takes it out. A save keeps it out until the next visit
+// if stored shows it wasn't saved before, since a title arriving would push
+// the page down. Without stored there is no telling, and a title saved long
+// ago, unmarked for now, may be what was pressed, so it stays.
+export function hasLeftWatchlist(
+  key: string,
+  change: Verdict | null | undefined,
+  stored: VerdictEntry[] | "failed" | null,
+): boolean {
+  if (change === undefined) return false
+  if (change !== "want_to_watch") return true
+  return (
+    Array.isArray(stored) &&
+    !stored.some(
+      (e) =>
+        e.verdict === "want_to_watch" &&
+        verdictKey(e.tmdb_id, e.media_type) === key,
+    )
+  )
+}
+
+// Browse's watchlist row: the side's titles on the caller's services, in the
+// list's order and uncut. isGone names, by verdictKey, the titles that have
+// left the list since it loaded.
+//
+// "failed" when titles are left but none of the side's could be checked,
+// which must not pass for "none on your services" (ARCHITECTURE.md's Failure
+// rules). Judged on the titles as they loaded, so that removing the only one
+// that could be checked isn't then reported as a failure.
+export function browseWatchlist(
+  items: AgentPick[],
+  side: Side,
+  isGone: (key: string) => boolean,
+): AgentPick[] | "failed" {
+  const loaded = items.filter((p) => isOnSide(p, side))
+  const left = loaded.filter(
+    (p) => !isGone(verdictKey(p.tmdb_id, p.media_type)),
+  )
+  if (left.length === 0) return []
+  if (loaded.every((p) => p.unavailable || p.available_on === null)) {
+    return "failed"
+  }
+  return left.filter((p) => !p.unavailable && !!p.available_on?.length)
 }

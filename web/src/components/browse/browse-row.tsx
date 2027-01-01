@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 
-import { CardRow, RowItem } from "@/components/browse/card-row"
+import { CardRow, RowItem, RowPlaceholder } from "@/components/browse/card-row"
 import { PosterCard } from "@/components/browse/poster-card"
 import { SeeAllDialog } from "@/components/browse/see-all-dialog"
 import type { VerdictProps } from "@/components/chat/title-card"
@@ -79,7 +79,7 @@ export function BrowseRow({
     <CardRow
       heading={heading}
       sectionRef={sectionRef}
-      loading={!data}
+      placeholder={!data && <RowPlaceholder />}
       slideIn={!eager}
     >
       {data && (
