@@ -172,6 +172,7 @@ function ChatInput({
 }
 
 function TurnView({
+  ref,
   turn,
   onRetry,
   busy,
@@ -180,6 +181,7 @@ function TurnView({
   onSetVerdict,
   onClearVerdict,
 }: {
+  ref?: React.Ref<HTMLDivElement>
   turn: Turn
   onRetry: () => void
   busy: boolean
@@ -196,7 +198,7 @@ function TurnView({
     !turn.error
 
   return (
-    <div className="space-y-3">
+    <div ref={ref} className="space-y-3">
       <p className="ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-3 py-2 text-sm">
         {turn.userText}
       </p>
@@ -282,6 +284,11 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
   const [turns, setTurns] = useState<Turn[]>([])
   const [inputValue, setInputValue] = useState("")
   const listRef = useRef<HTMLDivElement>(null)
+  // Whether new content scrolls the thread down. Off once the reader scrolls
+  // up, on again at the bottom or when they send.
+  const followRef = useRef(true)
+  const lastTopRef = useRef(0)
+  const newestTurnRef = useRef<HTMLDivElement>(null)
 
   const verdictProps = useVerdicts(guest)
 
@@ -349,6 +356,7 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
     (text: string) => {
       const trimmed = text.trim()
       if (!trimmed || activeTurn) return false
+      followRef.current = true
       const turnId = send(trimmed, conversationId)
       setTurns((prev) => [...prev, { id: turnId, userText: trimmed }])
       return true
@@ -361,11 +369,28 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
   }, [submit, inputValue])
 
   useEffect(() => {
-    listRef.current?.scrollTo({
-      top: listRef.current.scrollHeight,
-      behavior: "smooth",
-    })
+    const list = listRef.current
+    const turn = newestTurnRef.current
+    if (!followRef.current || !list || !turn) return
+    // The start of the newest turn, less the list's p-4: an answer can be
+    // taller than the thread, and its end would hide the opener and posters.
+    // A failed turn goes to its end instead, where the error and Retry are.
+    // One that fits stops at the bottom, as far as the list scrolls. Never
+    // upward, which would pull back a reader who has moved down the answer.
+    const top = turns.at(-1)?.error ? list.scrollHeight : turn.offsetTop - 16
+    if (top > list.scrollTop) list.scrollTo({ top })
   }, [turns])
+
+  // Only an upward move stops following: "not at the bottom" is also true
+  // partway through our own smooth scroll, and beside a tall answer. The bottom
+  // is checked first because the browser itself moves the list up to stay in
+  // range when the list gets taller. 1px allows for rounding.
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
+    if (scrollHeight - scrollTop - clientHeight <= 1) followRef.current = true
+    else if (scrollTop < lastTopRef.current) followRef.current = false
+    lastTopRef.current = scrollTop
+  }
 
   const empty = turns.length === 0
   const busy = activeTurn !== null
@@ -405,18 +430,35 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
     </p>
   )
 
+  // The height is set here because nothing between here and <html> has a fixed
+  // one: with h-full a long chat would grow the page and push the input off
+  // screen. Below min-h-60 the page scrolls instead, so a very short or
+  // zoomed-in window keeps room for messages.
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-[calc(100dvh-var(--app-bar-height))] min-h-60 flex-col">
       {/* sr-only: the empty-state and populated layouts below are visually
           self-explanatory (a bare input, then a message thread), but the
           page otherwise has no heading or landmark identifying it. */}
       <h1 className="sr-only">Ask Holster AI</h1>
       {!empty && (
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+        // relative: keeps the cards' sr-only text, which is absolutely
+        // positioned, inside this scroller; it would stretch the page. The
+        // scroll effect's offsetTop is measured from it too.
+        // tabIndex: Safari doesn't let the keyboard reach a scroller without
+        // it.
+        <div
+          ref={listRef}
+          onScroll={handleScroll}
+          tabIndex={0}
+          role="region"
+          aria-label="Chat messages"
+          className="relative min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset motion-safe:scroll-smooth"
+        >
           <div className="mx-auto max-w-2xl space-y-6 p-4">
-            {turns.map((turn) => (
+            {turns.map((turn, i) => (
               <TurnView
                 key={turn.id}
+                ref={i === turns.length - 1 ? newestTurnRef : undefined}
                 turn={turn}
                 onRetry={() => submit(turn.userText)}
                 busy={busy}

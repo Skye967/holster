@@ -11,8 +11,8 @@ export default async function ChatConversationPage({
 }: PageProps<"/chat/[id]">) {
   const { id } = await params
   // A malformed route param (hand-edited, or a stale bookmark) must never
-  // reach the socket — redirect to a fresh conversation, the same fallback
-  // /chat's own index page uses.
+  // reach the socket — redirect to a fresh conversation, as bare /chat
+  // does.
   if (!isValidConversationId(id)) redirect(`/chat/${crypto.randomUUID()}`)
 
   // Keyed by conversationId so switching conversations

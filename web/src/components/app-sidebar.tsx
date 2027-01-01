@@ -15,6 +15,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 
+import { LoadError } from "@/components/browse/load-error"
 import { UserMenu } from "@/components/user-menu"
 import {
   Sidebar,
@@ -50,7 +51,7 @@ const nav = [
 // The sidebar's conversation list — newest first, a "New
 // chat" action, and per-row delete. Kept local to the sidebar rather than a
 // shared context: nothing else in the tree needs this list, only the one
-// cross-subtree signal a completed turn sends (CONVERSATIONS_CHANGED_EVENT).
+// cross-subtree signal that a chat was created (CONVERSATIONS_CHANGED_EVENT).
 // A guest keeps the header and "New chat" — the one way to reset context —
 // but has no list to load, since nothing is persisted for it.
 function ConversationsGroup({ guest }: { guest: boolean }) {
@@ -61,14 +62,23 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
   const [conversations, setConversations] = useState<
     ConversationSummary[] | null
   >(null)
-  const { status: deleteStatus, setPending, setFailure } = useRowStatus()
+  // Shown above whatever list is loaded, so a failure can't pass for "no
+  // chats" or hide that a new one is missing.
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const {
+    status: deleteStatus,
+    setPending,
+    setSuccess,
+    setFailure,
+  } = useRowStatus()
+  const groupRef = useRef<HTMLDivElement>(null)
 
   // Guards against an out-of-order response overwriting fresher state: an
   // earlier-fired GET that resolves after a later one (two refresh() calls
   // racing, e.g. mount plus a CONVERSATIONS_CHANGED_EVENT arriving close
-  // together) must not clobber what the later one fetched. Bumped by
-  // handleDelete too, so its own optimistic removal can't be overwritten by
-  // a slower, pre-delete GET landing after it and briefly resurrecting a
+  // together) must not clobber what the later one fetched. handleDelete
+  // refreshes too, so its own removal can't be overwritten by a
+  // slower, pre-delete GET landing after it and briefly resurrecting a
   // just-deleted conversation.
   const requestSeqRef = useRef(0)
 
@@ -77,10 +87,17 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
     const seq = ++requestSeqRef.current
     fetchConversations(getToken)
       .then((data) => {
-        if (seq === requestSeqRef.current) setConversations(data)
+        if (seq === requestSeqRef.current) {
+          setConversations(data)
+          setLoadError(null)
+        }
       })
-      .catch(() => {
-        // Best-effort: the sidebar just keeps showing whatever it last had.
+      .catch((err) => {
+        if (seq === requestSeqRef.current) {
+          setLoadError(
+            gatewayErrorText(err, "Can't reach your chats right now."),
+          )
+        }
       })
   }, [guest, isLoaded, getToken])
 
@@ -88,9 +105,17 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
     refresh()
   }, [refresh])
 
-  // Catches a brand-new conversation's first message landing, and its
-  // title being derived for the first time — chat-panel.tsx dispatches this
-  // on every completed turn rather than this component polling.
+  // Focus moves to the group first: the button is about to unmount, which
+  // would drop focus to the page.
+  const retry = () => {
+    groupRef.current?.focus()
+    setLoadError(null)
+    refresh()
+  }
+
+  // Picks up a new conversation and its title. chat-session-provider.tsx
+  // dispatches this when the gateway says one was created, so this component
+  // doesn't poll.
   useEffect(() => {
     window.addEventListener(CONVERSATIONS_CHANGED_EVENT, refresh)
     return () =>
@@ -102,9 +127,16 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
       setPending(id)
       try {
         await deleteConversation(getToken, id)
-        requestSeqRef.current++ // invalidate any in-flight refresh from before this delete
+        setSuccess(id)
         setConversations((prev) => prev?.filter((c) => c.id !== id) ?? prev)
-        if (pathname === `/chat/${id}`) router.push("/chat")
+        // Also drops any refresh from before this delete, which would bring
+        // the row back.
+        refresh()
+        // After the delete, so a failed one leaves the open chat as it was. The
+        // live URL, not pathname: the reader may have moved on meanwhile.
+        if (window.location.pathname === `/chat/${id}`) {
+          router.push(`/chat/${crypto.randomUUID()}`)
+        }
       } catch (err) {
         setFailure(
           id,
@@ -112,11 +144,15 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
         )
       }
     },
-    [getToken, pathname, router, setPending, setFailure],
+    [getToken, refresh, router, setPending, setSuccess, setFailure],
   )
 
   return (
-    <SidebarGroup>
+    <SidebarGroup
+      ref={groupRef}
+      tabIndex={-1}
+      className="outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+    >
       <SidebarGroupLabel>Chats</SidebarGroupLabel>
       <SidebarGroupAction
         aria-label="New chat"
@@ -139,33 +175,40 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
           to save future chats.
         </p>
       ) : (
-        <SidebarMenu>
-          {conversations?.map((c) => (
-            <SidebarMenuItem key={c.id}>
-              <SidebarMenuButton
-                isActive={pathname === `/chat/${c.id}`}
-                render={
-                  <Link href={`/chat/${c.id}`} onNavigate={closeSidebar}>
-                    <span className="truncate">{c.title}</span>
-                  </Link>
-                }
-              />
-              <SidebarMenuAction
-                showOnHover
-                aria-label={`Delete "${c.title}"`}
-                disabled={deleteStatus[c.id]?.pending}
-                onClick={() => handleDelete(c.id)}
-              >
-                <Trash2 />
-              </SidebarMenuAction>
-              {deleteStatus[c.id]?.error && (
-                <p className="px-2 pt-1 text-xs text-destructive">
-                  {deleteStatus[c.id]?.error}
-                </p>
-              )}
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
+        <>
+          {loadError && (
+            <div className="px-2">
+              <LoadError text={loadError} onRetry={retry} />
+            </div>
+          )}
+          <SidebarMenu>
+            {conversations?.map((c) => (
+              <SidebarMenuItem key={c.id}>
+                <SidebarMenuButton
+                  isActive={pathname === `/chat/${c.id}`}
+                  render={
+                    <Link href={`/chat/${c.id}`} onNavigate={closeSidebar}>
+                      <span className="truncate">{c.title}</span>
+                    </Link>
+                  }
+                />
+                <SidebarMenuAction
+                  showOnHover
+                  aria-label={`Delete "${c.title}"`}
+                  disabled={deleteStatus[c.id]?.pending}
+                  onClick={() => handleDelete(c.id)}
+                >
+                  <Trash2 />
+                </SidebarMenuAction>
+                {deleteStatus[c.id]?.error && (
+                  <p className="px-2 pt-1 text-xs text-destructive">
+                    {deleteStatus[c.id]?.error}
+                  </p>
+                )}
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </>
       )}
     </SidebarGroup>
   )
@@ -237,9 +280,9 @@ export function AppSidebar({ guest }: { guest: boolean }) {
                       // sending them to /chat — which mints a fresh id — would
                       // discard it with no warning. Pointing the item at the
                       // conversation they are already in makes the click the
-                      // no-op it looks like; "New chat" above is the explicit
-                      // reset. An account resumes its last conversation from
-                      // the database, so it needs none of this.
+                      // no-op it looks like; "New chat" below is the explicit
+                      // reset. An account's chats are saved and listed below,
+                      // so it gets a new one.
                       <Link
                         href={
                           guest &&

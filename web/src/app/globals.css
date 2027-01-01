@@ -49,6 +49,9 @@
 }
 
 :root {
+  /* The app's sticky top bar, (app)/layout.tsx. Chat's height and the scroll
+     padding below are worked out from it. */
+  --app-bar-height: 3.5rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -155,7 +158,10 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* Keeps whatever Tab or a page change scrolls to clear of the app's sticky
+     bar, plus room for a focus ring. */
   html {
     @apply font-sans;
+    scroll-padding-top: calc(var(--app-bar-height) + 0.5rem);
   }
 }
