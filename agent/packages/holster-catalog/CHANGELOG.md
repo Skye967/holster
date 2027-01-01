@@ -5,6 +5,21 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.18.0 - 2026-12-31
+
+### Added
+
+- Two rows, both shuffled: True stories (movies with TMDB's "based on true story"
+  keyword) and The friend group (English-language comedy shows with a friendship
+  keyword, without animation, kids, family, mystery, crime or sci-fi & fantasy).
+
+### Changed
+
+- On Movies, True stories is in place of 2000s movies; on TV shows, The friend
+  group is in place of Korean dramas. The other rows stay put.
+- Today's pick keeps 2000s movies and Korean dramas, and the two new rows join it,
+  which changes which row is the pick on most days.
+
 ## 0.17.0 - 2026-12-31
 
 ### Added

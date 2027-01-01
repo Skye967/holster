@@ -331,6 +331,36 @@ ROWS: tuple[Row, ...] = (
         shuffled=True,
     ),
     Row("mystery-shows", "Mystery shows", "tv", genres=("mystery",), shuffled=True),
+    Row(
+        "true-stories",
+        "True stories",
+        "movie",
+        # TMDB's "based on true story", from /search/keyword, 2026-12.
+        keyword_ids=(9672,),
+        shuffled=True,
+    ),
+    # Comedies about a group of friends. TMDB has no such genre, so keyword_ids
+    # are TMDB's "group of friends", "friendship", "friends", "roommates",
+    # "roommate", "female friendship", "male friendship" and "best friends", from
+    # /search/keyword, 2026-12. A show with any without_genres genre is left out,
+    # so drama stays in, or Girls and Broad City go.
+    Row(
+        "the-friend-group",
+        "The friend group",
+        "tv",
+        genres=("comedy",),
+        without_genres=(
+            "animation",
+            "kids",
+            "family",
+            "mystery",
+            "crime",
+            "sci-fi & fantasy",
+        ),
+        original_languages=("en",),
+        keyword_ids=(155939, 6054, 9713, 1253, 347903, 5248, 3230, 295959),
+        shuffled=True,
+    ),
 )
 
 _BY_ID = {row.id: row for row in ROWS}
@@ -378,7 +408,7 @@ SIDES: dict[BrowseSide, tuple[tuple[str, str], ...]] = {
         ("family-movie-night", "Family movie night"),
         ("drama-movies", "Drama"),
         ("90s-throwback-movies", "90s throwback"),
-        ("2000s-movies", "2000s"),
+        ("true-stories", "True stories"),
         ("world-cinema", "World cinema"),
         ("documentary-movies", "Documentaries"),
     ),
@@ -393,7 +423,7 @@ SIDES: dict[BrowseSide, tuple[tuple[str, str], ...]] = {
         ("newest-shows", "Newest"),
         ("sci-fi-shows", "Sci-fi"),
         ("mystery-shows", "Mystery"),
-        ("korean-dramas", "Korean dramas"),
+        ("the-friend-group", "The friend group"),
         ("anime-series", "Anime"),
         ("documentary-series", "Documentaries"),
         ("action-shows", "Action"),

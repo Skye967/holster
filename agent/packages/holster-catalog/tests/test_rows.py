@@ -209,7 +209,7 @@ MOVIES_OUT_OF_SEASON = [
     ("family-movie-night", "Family movie night"),
     ("drama-movies", "Drama"),
     ("90s-throwback-movies", "90s throwback"),
-    ("2000s-movies", "2000s"),
+    ("true-stories", "True stories"),
     ("world-cinema", "World cinema"),
     ("documentary-movies", "Documentaries"),
 ]
@@ -224,7 +224,7 @@ TV_SHOWS = [
     ("newest-shows", "Newest"),
     ("sci-fi-shows", "Sci-fi"),
     ("mystery-shows", "Mystery"),
-    ("korean-dramas", "Korean dramas"),
+    ("the-friend-group", "The friend group"),
     ("anime-series", "Anime"),
     ("documentary-series", "Documentaries"),
     ("action-shows", "Action"),
@@ -297,7 +297,7 @@ def test_the_pick_is_every_row_not_on_mix() -> None:
             "newest-movies",
             "sci-fi-movies",
             "drama-movies",
-            "2000s-movies",
+            "true-stories",
             "world-cinema",
             "documentary-movies",
             # On TV shows.
@@ -306,12 +306,14 @@ def test_the_pick_is_every_row_not_on_mix() -> None:
             "newest-shows",
             "sci-fi-shows",
             "mystery-shows",
-            "korean-dramas",
+            "the-friend-group",
             "anime-series",
             "action-shows",
             "family-shows",
             "90s-throwback-shows",
             # On no side.
+            "2000s-movies",
+            "korean-dramas",
             "80s-classic-movies",
             "western-movies",
             "war-movies",
@@ -581,16 +583,39 @@ def test_rom_coms_sends_romance_and_comedy_both() -> None:
     assert fake.params_for("/discover/movie")["with_genres"] == "10749,35"
 
 
-def test_the_holiday_row_sends_its_keyword_id_with_no_lookup() -> None:
+@pytest.mark.parametrize(
+    ("row_id", "keywords"),
+    [
+        ("holiday-movies", "207317"),
+        ("true-stories", "9672"),
+        ("the-friend-group", "155939|6054|9713|1253|347903|5248|3230|295959"),
+    ],
+)
+def test_a_keyword_row_sends_its_keyword_ids_with_no_lookup(
+    row_id: str, keywords: str
+) -> None:
+    path = f"/discover/{rows._row(row_id).media_type}"
     fake = FakeTMDB()
-    fake.pages("/discover/movie", *full_pool())
+    fake.pages(path, *full_pool())
 
-    result = cards(fake, "holiday-movies")
+    result = cards(fake, row_id)
 
     assert len(result["cards"]) == PAGE_SIZE
     assert fake.count("/search/keyword") == 0
-    for params in fake.all_params_for("/discover/movie"):
-        assert params["with_keywords"] == "207317"
+    for params in fake.all_params_for(path):
+        assert params["with_keywords"] == keywords
+
+
+def test_the_friend_group_sends_english_comedy_without_its_six_genres() -> None:
+    fake = FakeTMDB()
+
+    cards(fake, "the-friend-group")
+
+    params = fake.params_for("/discover/tv")
+    assert params["with_genres"] == "35"
+    # Animation, kids, family, mystery, crime, sci-fi & fantasy.
+    assert params["without_genres"] == "16,10762,10751,9648,80,10765"
+    assert params["with_original_language"] == "en"
 
 
 @pytest.mark.parametrize("row_id", ["korean-dramas", "anime-series", "world-cinema"])

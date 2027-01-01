@@ -40,7 +40,7 @@ export interface LandingData {
 export const BROWSE_NAMES: { heading: string; rowId?: string }[] = [
   { heading: "Popular new movies", rowId: "popular-new-movies" },
   { heading: "Hidden gem shows", rowId: "hidden-gem-shows" },
-  { heading: "Korean dramas", rowId: "korean-dramas" },
+  { heading: "The friend group", rowId: "the-friend-group" },
   { heading: "Crime shows" },
   { heading: "Family movie night" },
   { heading: "World cinema" },
