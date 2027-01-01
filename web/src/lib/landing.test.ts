@@ -42,7 +42,7 @@ const ROW_CALLS = 15
 // A different title for each row, so each can have a poster of its own.
 const ROW_CARDS: Record<string, RowCard> = {
   "popular-new-shows": card(5, "tv"),
-  "korean-dramas": card(2, "tv"),
+  "the-friend-group": card(2, "tv"),
   "anime-series": card(3, "tv"),
   "hidden-gem-shows": card(4, "tv"),
 }
@@ -101,10 +101,10 @@ describe("fetchLandingData", () => {
   })
 
   test("a browse row failing leaves only its poster out", async () => {
-    stub((url, body) => (body.includes("korean-dramas") ? 500 : null))
+    stub((url, body) => (body.includes("the-friend-group") ? 500 : null))
     const data = await fetchLandingData()
     expect(data.posters.map((p) => p.tmdb_id)).toEqual([1, 5])
-    expect(data.browse).not.toHaveProperty("korean-dramas")
+    expect(data.browse).not.toHaveProperty("the-friend-group")
     expect(data.browse["popular-new-movies"]).toBe(card(1).poster_url)
   })
 
@@ -211,20 +211,20 @@ describe("browsePosters", () => {
 
   test("skips a poster already used in the section", () => {
     const browse = browsePosters(posters, [
-      { rowId: "korean-dramas", cards: [card(2, "tv"), card(3, "tv")] },
+      { rowId: "the-friend-group", cards: [card(2, "tv"), card(3, "tv")] },
       { rowId: "hidden-gem-shows", cards: [card(3, "tv"), card(4, "tv")] },
     ])
     expect(browse).toEqual({
       "popular-new-movies": card(1).poster_url,
       "popular-new-shows": card(2).poster_url,
-      "korean-dramas": card(3).poster_url,
+      "the-friend-group": card(3).poster_url,
       "hidden-gem-shows": card(4).poster_url,
     })
   })
 
   test("leaves out a row that failed or has nothing left", () => {
     const browse = browsePosters(posters, [
-      { rowId: "korean-dramas", cards: null },
+      { rowId: "the-friend-group", cards: null },
       { rowId: "anime-series", cards: [card(2, "tv")] },
     ])
     expect(Object.keys(browse)).toEqual([
