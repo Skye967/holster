@@ -101,10 +101,10 @@ export interface TitleCardProps {
 //
 // The poster, the title and "More" each open that window, from what the card
 // already holds, with no request; not the whole card, which also holds the
-// save and rate buttons and the store link. The poster is out of the tab
-// order, since the title opens the same window, but keeps the title as its
-// label: base-ui returns focus to whichever trigger opened the window, so a
-// screen reader lands on it after a poster tap.
+// save and rate buttons. The poster is out of the tab order, since the title
+// opens the same window, but keeps the title as its label: base-ui returns
+// focus to whichever trigger opened the window, so a screen reader lands on
+// it after a poster tap.
 export function TitleCard(props: TitleCardProps) {
   const { pick, verdict, pending, error, onSetVerdict, onClearVerdict } = props
   const cast = pick.cast.slice(0, 3)

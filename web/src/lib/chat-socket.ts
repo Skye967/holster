@@ -44,10 +44,9 @@ export interface AgentPick {
   // Unlike available_on it is not cut to the user's own services — these are
   // stores, not subscriptions — so the card must never read it as "included".
   rent_on: AgentProvider[] | null
-  // TMDB's watch page for the title, which a card's "Rent or buy" and its
-  // store logos link to. null on that same failed check, and when the URL
-  // wasn't https (the agent drops it); the card shows them unlinked either
-  // way.
+  // TMDB's watch page for the title. null on that same failed check, and
+  // when the URL wasn't https (the agent drops it). The agent still sends it;
+  // nothing here links to it.
   watch_link: string | null
   // A show's number of seasons and TMDB's status for it. Absent on a movie, an
   // unavailable row, a show whose details call failed and one whose facts
