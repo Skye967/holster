@@ -8,7 +8,7 @@ Next.js frontend. TypeScript, Tailwind, shadcn/ui, Clerk for auth.
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/`                         | The landing page when signed out with nothing ticked; otherwise redirects to `/onboarding` or `/browse`                                              |
 | `/sign-in`, `/sign-up`      | Clerk-hosted authentication                                                                                                                          |
-| `/chat`, `/chat/[id]`       | The single conversation; bare `/chat` reopens an account's latest                                                                                    |
+| `/chat`, `/chat/[id]`       | One conversation per id; bare `/chat` starts a new one                                                                                               |
 | `/browse`                   | Home: rows of titles on your services                                                                                                                |
 | `/services`                 | Tick the streaming services you subscribe to                                                                                                         |
 | `/connections`              | Redirects to `/services`                                                                                                                             |
