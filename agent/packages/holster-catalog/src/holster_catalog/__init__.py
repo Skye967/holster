@@ -24,6 +24,7 @@ from holster_catalog.catalog_tool import (
 )
 from holster_catalog.graph import CatalogGraph, TurnContext, TurnState, build_turn
 from holster_catalog.rows import (
+    BrowseSide,
     RowCache,
     RowCards,
     RowCardsRequest,
@@ -48,6 +49,7 @@ from holster_catalog.turn import (
 )
 
 __all__ = [
+    "BrowseSide",
     "CatalogGraph",
     "CatalogToolError",
     "ComposedReply",

@@ -11,9 +11,9 @@ import (
 )
 
 // Twenty at once, then one a second, per caller, shared by the row list, cards
-// and pages. The burst is one visit: the list, then its 16 or 17 rows. Sized
-// on cost: a shuffled row the agent has not cached is 5 TMDB calls, and
-// "Today's pick" up to 15, on the one TMDB client every chat turn shares,
+// and pages. The burst is one side of the page: its list, then its 16 or 17
+// rows. Sized on cost: a shuffled row the agent has not cached is 5 TMDB calls,
+// and "Today's pick" up to 15, on the one TMDB client every chat turn shares,
 // where TMDB allows about 40 a second. The agent's cache takes most of that,
 // but is keyed on the caller's services, which a guest chooses: one caller
 // changing them every time can hold about 5 calls a second, 15 on the pick.
@@ -79,15 +79,15 @@ type agentRowPage struct {
 // agentRowsCallers is the agent's GET /rows, POST /rows/cards and POST
 // /rows/page. One struct, so the three are one newHandler argument.
 type agentRowsCallers struct {
-	list  func(ctx context.Context) ([]agentRowEntry, error)
+	list  func(ctx context.Context, side string) ([]agentRowEntry, error)
 	cards func(ctx context.Context, req agentRowRequest) (agentRowCards, error)
 	page  func(ctx context.Context, req agentRowRequest) (agentRowPage, error)
 }
 
 func newAgentRowsCallers(client *http.Client, baseURL string) agentRowsCallers {
 	return agentRowsCallers{
-		list: func(ctx context.Context) ([]agentRowEntry, error) {
-			return callAgentJSON[[]agentRowEntry](ctx, client, http.MethodGet, baseURL+"/rows", nil)
+		list: func(ctx context.Context, side string) ([]agentRowEntry, error) {
+			return callAgentJSON[[]agentRowEntry](ctx, client, http.MethodGet, baseURL+"/rows?side="+side, nil)
 		},
 		cards: func(ctx context.Context, req agentRowRequest) (agentRowCards, error) {
 			return callAgentJSON[agentRowCards](ctx, client, http.MethodPost, baseURL+"/rows/cards", req)
@@ -95,6 +95,22 @@ func newAgentRowsCallers(client *http.Client, baseURL string) agentRowsCallers {
 		page: func(ctx context.Context, req agentRowRequest) (agentRowPage, error) {
 			return callAgentJSON[agentRowPage](ctx, client, http.MethodPost, baseURL+"/rows/page", req)
 		},
+	}
+}
+
+// rowSide is the side of the page the row list asks for, writing a 400 itself
+// for one that is not a side. No side is Mix. Unlike a row id the value is
+// checked in full, since there are three and they are fixed: it mirrors
+// holster_catalog/rows.py's BrowseSide, and is put in the agent's URL as is.
+func rowSide(w http.ResponseWriter, r *http.Request) (string, bool) {
+	switch side := r.URL.Query().Get("side"); side {
+	case "":
+		return "mix", true
+	case "mix", "movies", "shows":
+		return side, true
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return "", false
 	}
 }
 
@@ -120,12 +136,12 @@ func decodeRowPageBody(w http.ResponseWriter, r *http.Request) (rowBody, bool) {
 	return body, ok
 }
 
-// serveRows answers today's row list. It depends on neither region nor
-// services, so it reads no table for an account either.
-func (h *Handler) serveRows(w http.ResponseWriter, r *http.Request) {
+// serveRows answers one side's row list for today. It depends on neither
+// region nor services, so it reads no table for an account either.
+func (h *Handler) serveRows(w http.ResponseWriter, r *http.Request, side string) {
 	ctx, cancel := context.WithTimeout(r.Context(), watchlistTimeout)
 	defer cancel()
-	rows, err := h.agentRows.list(ctx)
+	rows, err := h.agentRows.list(ctx, side)
 	if err != nil {
 		writeAgentError(w, r, "row list", err)
 		return
@@ -168,21 +184,30 @@ func (h *Handler) serveRowPage(w http.ResponseWriter, r *http.Request, region st
 	writeJSON(w, http.StatusOK, page)
 }
 
-// rows is GET /api/rows: the browse page's rows for today, in page order.
+// rows is GET /api/rows: one side of the browse page's rows for today, in
+// page order, the side named by ?side=.
 func (h *Handler) rows(w http.ResponseWriter, r *http.Request) {
+	side, ok := rowSide(w, r)
+	if !ok {
+		return
+	}
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	if !allowRequest(w, h.rowLimiters, userID) {
 		return
 	}
-	h.serveRows(w, r)
+	h.serveRows(w, r, side)
 }
 
 // guestRows is GET /guest/rows: the same list for a guest.
 func (h *Handler) guestRows(w http.ResponseWriter, r *http.Request) {
+	side, ok := rowSide(w, r)
+	if !ok {
+		return
+	}
 	if !allowRequest(w, h.rowLimiters, guestIP(r)) {
 		return
 	}
-	h.serveRows(w, r)
+	h.serveRows(w, r, side)
 }
 
 // rowCards is POST /api/rows/cards: one row's cards for today, in the

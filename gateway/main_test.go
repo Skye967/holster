@@ -148,7 +148,7 @@ func noopCallAgentResultsPage(context.Context, agentResultsPageRequest) (agentRe
 // rows.go's own dependency, for the same reason — rows_test.go covers it for
 // real.
 var noopAgentRows = agentRowsCallers{
-	list:  func(context.Context) ([]agentRowEntry, error) { return nil, nil },
+	list:  func(context.Context, string) ([]agentRowEntry, error) { return nil, nil },
 	cards: func(context.Context, agentRowRequest) (agentRowCards, error) { return agentRowCards{}, nil },
 	page:  func(context.Context, agentRowRequest) (agentRowPage, error) { return agentRowPage{}, nil },
 }

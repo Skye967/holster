@@ -5,6 +5,10 @@ sends a search, so a row's vote minimum and how many TMDB requests it costs
 are not a caller's to set (``../CLAUDE.md``: "A browse row is a search written
 in code"). No model is involved.
 
+- **Sides.** The page has three: Mix, Movies and TV shows (``SIDES``). A row
+  is written once, in ``ROWS``, and a side lists it by id with the heading it
+  shows there. So a row one side shares with another is one search and one
+  cache entry, whichever side asked for it.
 - **Slim cards.** A row returns only what the discover call already carries:
   poster, title, year and rating. No per-title lookup, so a shuffled row that
   is not cached costs up to ``POOL_PAGES`` requests, and the pick up to
@@ -27,7 +31,7 @@ import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
@@ -89,17 +93,19 @@ ROW_TTL = timedelta(hours=6)
 
 # The most rows a RowCache holds, least recently used dropped first. A guest
 # sends their own list of services, so without a bound the keys have no limit.
-# A full pool of 100 cards measures about 50 KB, so a full cache is at most about 50 MB;
-# a visit that loads the whole page uses about 17 entries, so that is the rows
-# of about 60 different lists of services.
+# A full pool of 100 cards measures about 50 KB, so a full cache is at most about 50 MB.
+# A side loaded in full uses 16 to 19 entries, the pick's tries included, and
+# all three about 35, since a row shared between sides is one entry: so the
+# cache holds the rows of about 28 different lists of services.
 ROW_CACHE_MAX_ENTRIES = 1000
 
 
 @dataclass(frozen=True)
 class Row:
-    """One row: its heading and the search behind it. The search fields are
-    passed to discover_page() under the same names, except recent_days, which
-    becomes its released_since."""
+    """One row: its heading and the search behind it. The heading is the long one,
+    as Mix shows it: row_cards() answers with it, and the pick's heading ends
+    with it. The search fields are passed to discover_page() under the same
+    names, except recent_days, which becomes its released_since."""
 
     id: str
     heading: str
@@ -127,7 +133,10 @@ class Row:
     season: tuple[tuple[int, int], tuple[int, int]] | None = None
 
 
-# The page's rows, in page order. The pick comes last and is not in this table.
+# Every row, once. Which side lists a row, and where, is SIDES'; the pick is
+# not in this table. The order is not the page's. Among rows not on Mix it is
+# the pick's: PICK_POOL keeps this order, and _pick_tries() shuffles the pool
+# from it, so moving one of those rows changes which rows the pick tries.
 ROWS: tuple[Row, ...] = (
     Row(
         "popular-new-movies",
@@ -199,10 +208,6 @@ ROWS: tuple[Row, ...] = (
         min_vote_average=HIDDEN_GEM_MIN_RATING,
         shuffled=True,
     ),
-)
-
-# The rows the pick chooses from. None of them is on the page in its own right.
-PICK_POOL: tuple[Row, ...] = (
     Row("newest-movies", "Newest movies", "movie", sort_by="newest"),
     Row("drama-movies", "Drama movies", "movie", genres=("drama",), shuffled=True),
     Row(
@@ -308,13 +313,107 @@ PICK_POOL: tuple[Row, ...] = (
         min_vote_average=HIDDEN_GEM_MIN_RATING,
         shuffled=True,
     ),
+    # Both genres: discover_page() joins them with a comma, which TMDB reads as
+    # "and".
+    Row(
+        "rom-coms",
+        "Rom-coms",
+        "movie",
+        genres=("romance", "comedy"),
+        shuffled=True,
+    ),
+    Row(
+        "2000s-movies",
+        "2000s movies",
+        "movie",
+        release_year_gte=2000,
+        release_year_lte=2009,
+        shuffled=True,
+    ),
+    Row("mystery-shows", "Mystery shows", "tv", genres=("mystery",), shuffled=True),
 )
 
-_BY_ID = {row.id: row for row in ROWS + PICK_POOL}
+_BY_ID = {row.id: row for row in ROWS}
+
+BrowseSide = Literal["mix", "movies", "shows"]
+
+# Each side's rows, in page order: a row's id and the heading it has on that
+# side. Mix uses each row's own heading; Movies and TV shows give most rows a
+# shorter one, since the side already says which. Only Mix ends with the pick,
+# which row_list() adds and which is not listed here.
+SIDES: dict[BrowseSide, tuple[tuple[str, str], ...]] = {
+    "mix": tuple(
+        (row_id, _BY_ID[row_id].heading)
+        for row_id in (
+            "popular-new-movies",
+            "popular-new-shows",
+            "holiday-movies",
+            "comedy-movies",
+            "drama-shows",
+            "action-movies",
+            "crime-shows",
+            "critically-acclaimed-movies",
+            "comedy-shows",
+            "hidden-gem-movies",
+            "critically-acclaimed-shows",
+            "rom-coms",
+            "horror-movies",
+            "documentary-series",
+            "family-movie-night",
+            "90s-throwback-movies",
+        )
+    ),
+    "movies": (
+        ("popular-new-movies", "Popular new"),
+        ("comedy-movies", "Comedy"),
+        ("holiday-movies", "Holiday"),
+        ("action-movies", "Action"),
+        ("thriller-movies", "Thriller"),
+        ("critically-acclaimed-movies", "Critically acclaimed"),
+        ("hidden-gem-movies", "Hidden gems"),
+        ("horror-movies", "Horror"),
+        ("newest-movies", "Newest"),
+        ("rom-coms", "Rom-coms"),
+        ("sci-fi-movies", "Sci-fi"),
+        ("family-movie-night", "Family movie night"),
+        ("drama-movies", "Drama"),
+        ("90s-throwback-movies", "90s throwback"),
+        ("2000s-movies", "2000s"),
+        ("world-cinema", "World cinema"),
+        ("documentary-movies", "Documentaries"),
+    ),
+    "shows": (
+        ("popular-new-shows", "Popular new"),
+        ("drama-shows", "Drama"),
+        ("crime-shows", "Crime"),
+        ("comedy-shows", "Comedy"),
+        ("critically-acclaimed-shows", "Critically acclaimed"),
+        ("hidden-gem-shows", "Hidden gems"),
+        ("reality-shows", "Reality"),
+        ("newest-shows", "Newest"),
+        ("sci-fi-shows", "Sci-fi"),
+        ("mystery-shows", "Mystery"),
+        ("korean-dramas", "Korean dramas"),
+        ("anime-series", "Anime"),
+        ("documentary-series", "Documentaries"),
+        ("action-shows", "Action"),
+        ("family-shows", "Family"),
+        ("90s-throwback-shows", "90s throwback"),
+    ),
+}
+
+# The rows the pick chooses from: every row not on Mix, since Mix is the one
+# side with a pick and a row already on it would show twice. Putting a row on
+# Mix or taking one off changes the pool, and so the pick on most days.
+PICK_POOL: tuple[Row, ...] = tuple(
+    row for row in ROWS if row.id not in {row_id for row_id, _ in SIDES["mix"]}
+)
 
 
 class RowEntry(TypedDict):
     id: str
+    # The side's heading for the row, shorter on Movies and TV shows for most
+    # rows.
     heading: str
 
 
@@ -331,6 +430,9 @@ class RowCards(TypedDict):
     # The row the cards came from. For the pick that is the pool row chosen,
     # whose id is what row_page() takes.
     id: str
+    # The row's own, long heading, whichever side listed it. The pick's is
+    # "Today's pick: " and the chosen row's, or plain "Today's pick" when it
+    # found none.
     heading: str
     cards: list[RowCard]
     # TMDB's count for the whole search, poster-less titles included.
@@ -487,15 +589,19 @@ def _in_season(row: Row, day: date) -> bool:
     return start <= (day.month, day.day) <= end
 
 
-def row_list(now: datetime) -> list[RowEntry]:
-    """The page's rows for the browse day, in order: ROWS without any row out
-    of season, then the pick under PICK_ID. The pick's heading here is the
-    plain one; which pool row it is depends on the caller's services, so it
-    arrives with row_cards()."""
+def row_list(now: datetime, side: BrowseSide = "mix") -> list[RowEntry]:
+    """One side's rows for the browse day, in order: its SIDES entry without
+    any row out of season, and on Mix then the pick under PICK_ID. The pick's
+    heading here is the plain one; which pool row it is depends on the
+    caller's services, so it arrives with row_cards()."""
     day = browse_day(now)
     entries = [
-        RowEntry(id=row.id, heading=row.heading) for row in ROWS if _in_season(row, day)
+        RowEntry(id=row_id, heading=heading)
+        for row_id, heading in SIDES[side]
+        if _in_season(_BY_ID[row_id], day)
     ]
+    if side != "mix":
+        return entries
     return [*entries, RowEntry(id=PICK_ID, heading=PICK_HEADING)]
 
 

@@ -198,22 +198,26 @@ guarantee — for the heaviest users, and for the longest conversations.
 ## Flow: browsing
 
 ```
-web     → gateway   row id, a page for "See all", a guest's ticked services
+web     → gateway   a side for the row list if any, row id, a page for "See all", a guest's ticked services
 gateway → db        load country and subscriptions (account; not for the row list)
-gateway → agent     row id + region + services
+gateway → agent     a side for the row list, row id + region + services
 agent   → tmdb      discover, unless the row is cached
 agent   → gateway   slim cards
 gateway → web       slim cards
 ```
 
-**A row is a search written in code.** `holster_catalog/rows.py` holds the table: `ROWS`
-in page order, and `PICK_POOL`, the rows "Today's pick" chooses from. The browser names a
-row by id and never sends a search, so a row's vote minimum and how many TMDB requests it
-costs are not a caller's to set, and a row may use filters the chat model cannot, such as
-a vote ceiling. No row reaches a model, and a row adds no free text to what reaches TMDB:
-even a keyword is an id in the table. The table is the same kind of bound as the agent's
-fixed menu of tools, with the browser choosing from it rather than the model. A row can
-have a season, and `row_list()` leaves it off the page outside it.
+**A row is a search written in code.** `holster_catalog/rows.py` holds the table: `ROWS`,
+every row once with its long heading ("Comedy movies"); `SIDES`, the page's three sides,
+Mix, Movies and TV shows, each a list of row ids in page order with the heading the row
+has there ("Comedy" on Movies); and `PICK_POOL`, the rows "Today's pick" chooses from,
+which is every row not on Mix. The pick is on Mix only. A row one side shares with another
+is one search and one cache entry, and its cards always carry the long heading. The
+browser names a row by id and never sends a search, so a row's vote minimum and how many
+TMDB requests it costs are not a caller's to set, and a row may use filters the chat model
+cannot, such as a vote ceiling. No row reaches a model, and a row adds no free text to
+what reaches TMDB: even a keyword is an id in the table. The table is the same kind of
+bound as the agent's fixed menu of tools, with the browser choosing from it rather than
+the model. A row can have a season, and `row_list()` leaves it off the page outside it.
 
 A row's cards are slim: poster, title, year and rating, all from the discover call, with
 no per-title lookup. A title with no poster is left out. Opening a card fetches its
@@ -267,7 +271,7 @@ queue.
 
 | Web function (`web/src/lib/rows.ts`) | Gateway, account | Gateway, guest | Agent |
 |---|---|---|---|
-| `fetchRows` | `GET /api/rows` | `GET /guest/rows` | `GET /rows` |
+| `fetchRows` | `GET /api/rows?side=` | `GET /guest/rows?side=` | `GET /rows?side=` |
 | `fetchRowCards` | `POST /api/rows/cards` | `POST /guest/rows/cards` | `POST /rows/cards` |
 | `fetchRowPage` | `POST /api/rows/page` | `POST /guest/rows/page` | `POST /rows/page` |
 | `fetchTitleDetails` | `POST /api/titles/details` | `POST /guest/titles/details` | `POST /titles` |
@@ -276,20 +280,21 @@ The row list depends on neither region nor services, so no route for it reads a 
 The account routes for cards, pages and details read region and services from the
 database and refuse a body that sends services. The guest routes take services from the
 body and use `guestRegion`. The gateway checks a row id's shape; which ids exist is the
-agent's to say.
+agent's to say. A side is checked in full, since there are three: `mix`, `movies` or
+`shows`, and no side is Mix. `fetchRows` sends no side, so the page shows Mix.
 
 **Two limiters.** `gateway/rows.go`'s rows limiter (`defaultRowRateBurst`, then
 `defaultRowRateLimit`), which the list, cards and pages share, and `gateway/details.go`'s
 (`defaultDetailsRateBurst`, then `defaultDetailsRateLimit`). Each is per caller, keyed on
-the Clerk user id or `guestIP`, separate from each other and from the results page's,
-and neither counts toward a guest's turn cap. They are sized on TMDB cost: a shuffled row
-the agent has not cached is up to 5 calls, "Today's pick" up to 15 and a title's details
-one, on one TMDB client every chat turn shares, where TMDB allows about 40 a second
-for all of Holster. The rows burst is one visit, the list and its rows. The refill of one
+the Clerk user id or `guestIP`, separate from each other and from the results page's, and
+neither counts toward a guest's turn cap. They are sized on TMDB cost: a shuffled row the
+agent has not cached is up to 5 calls, "Today's pick" up to 15 and a title's details one,
+on one TMDB client every chat turn shares, where TMDB allows about 40 a second for all of
+Holster. The rows burst is one side of the page, its list and its rows. The refill of one
 a second is the bound that matters: the row cache is keyed on services, which a guest
-chooses, so a caller changing them on every request misses the cache every time, and
-the refill holds it to about 5 TMDB calls a second, 15 on the pick. The browser retries
-a 429 on the row list and a row's cards once a second, up to `MAX_RETRIES` times
+chooses, so a caller changing them on every request misses the cache every time, and the
+refill holds it to about 5 TMDB calls a second, 15 on the pick. The browser retries a 429
+on the row list and a row's cards once a second, up to `MAX_RETRIES` times
 (`retryRateLimited` in `web/src/lib/rows.ts`); See all and details do not retry.
 
 **Why the browser fetches the rows itself.** The rows are a client component

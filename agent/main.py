@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from chat import ChatRequest, stream_chat
 from holster_catalog import (
+    BrowseSide,
     CatalogGraph,
     RegionProvider,
     ResultsPageRequest,
@@ -308,11 +309,12 @@ async def results_page_route(
 
 
 @app.get("/rows")
-async def rows() -> list[RowEntry]:
-    """The browse page's rows for today, in order: each one's id and heading.
-    No TMDB call. Internal only, like the routes above.
+async def rows(side: BrowseSide = "mix") -> list[RowEntry]:
+    """One side of the browse page's rows for today, in order: each one's id
+    and the heading it has on that side. No side is Mix; an unknown one is a
+    422. No TMDB call. Internal only, like the routes above.
     """
-    return row_list(datetime.now(UTC))
+    return row_list(datetime.now(UTC), side)
 
 
 @app.post("/rows/cards")
