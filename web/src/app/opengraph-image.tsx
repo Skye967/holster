@@ -8,8 +8,8 @@ export const contentType = "image/png"
 
 // The link preview, made once at build. Colors are hex: the image renderer is
 // not a browser, so oklch() and the CSS variables are left out. The orange is
-// globals.css's --color-landing; the others are its .dark background and
-// foreground.
+// globals.css's --primary; the others are its .landing-colors background and
+// foreground, the landing page's.
 export default function Image() {
   return new ImageResponse(
     <div

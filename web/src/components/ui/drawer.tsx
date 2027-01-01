@@ -33,10 +33,10 @@ function DrawerContent({
 }) {
   return (
     <DrawerPrimitive.Portal>
-      {/* Darker than DialogOverlay's, to match the after: layer that dims
-          "See all" or "View all results" when the details window opens on
-          top of one (BrowseDialogContent), so the window looks the same
-          from every page. */}
+      {/* The same dim as BrowseDialogContent's after: layer, which stands in
+          for this backdrop when the window opens from "See all" or "View
+          all results" (base-ui draws none for a nested one), so the window
+          looks the same from every page. */}
       <DrawerPrimitive.Backdrop
         data-slot="drawer-overlay"
         className="fixed inset-0 z-50 bg-black/40 transition-opacity duration-300 data-ending-style:opacity-0 data-starting-style:opacity-0"

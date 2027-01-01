@@ -5,7 +5,7 @@ import Image from "next/image"
 export default function CreditsPage() {
   return (
     <div className="p-6">
-      <h1 className="text-lg font-semibold tracking-tight">Credits</h1>
+      <h1>Credits</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         Holster&apos;s catalog and streaming-availability data come from these
         sources.

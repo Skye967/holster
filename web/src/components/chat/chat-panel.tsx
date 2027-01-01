@@ -9,6 +9,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react"
 import { AllResultsDialog } from "@/components/chat/all-results-dialog"
 import { useChatSession } from "@/components/chat/chat-session-provider"
 import { TitleCard, type VerdictProps } from "@/components/chat/title-card"
+import { ErrorMessage } from "@/components/error-message"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useVerdicts } from "@/hooks/use-verdicts"
@@ -126,7 +127,7 @@ function ChatInput({
           ref={inputRef}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="What do you feel like watching?"
+          placeholder="Ask for something to watch"
           aria-describedby={hintId}
           aria-invalid={tooLong}
           autoFocus
@@ -156,17 +157,21 @@ function ChatInput({
           order, so this tells them why it does nothing.
           The too-long error is shown, and grows the composer once, when the
           text goes over. */}
-      <p
+      <div
         id={hintId}
         aria-live="polite"
-        className={tooLong ? "mt-2 text-xs text-destructive" : "sr-only"}
+        className={tooLong ? "mt-2" : "sr-only"}
       >
-        {tooLong
-          ? "That message is too long — try something shorter."
-          : busy &&
-            (!turnOnScreen || value.trim()) &&
-            "Still answering — you can send when I'm done."}
-      </p>
+        {tooLong ? (
+          <ErrorMessage className="text-xs">
+            That message is too long — try something shorter.
+          </ErrorMessage>
+        ) : (
+          busy &&
+          (!turnOnScreen || value.trim()) &&
+          "Still answering — you can send when I'm done."
+        )}
+      </div>
     </>
   )
 }
@@ -247,7 +252,7 @@ function TurnView({
       {turn.tokenText && <p className="text-sm">{turn.tokenText}</p>}
       {turn.error && (
         <div className="flex items-center gap-2">
-          <p className="text-sm text-destructive">{turn.error}</p>
+          <ErrorMessage className="text-sm">{turn.error}</ErrorMessage>
           {/* Disabled, not hidden, while busy: submit refuses mid-turn, and
               hiding it would shift the thread. focusableWhenDisabled because
               pressing Retry starts the turn that disables it, and a natively
@@ -437,7 +442,7 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
   return (
     <div className="flex h-[calc(100dvh-var(--app-bar-height))] min-h-60 flex-col">
       {/* sr-only: the empty-state and populated layouts below are visually
-          self-explanatory (a bare input, then a message thread), but the
+          self-explanatory (a question over the input, then a message thread), but the
           page otherwise has no heading or landmark identifying it. */}
       <h1 className="sr-only">Ask Holster AI</h1>
       {!empty && (
@@ -471,7 +476,8 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
       {/* One composer for both layouts; only the classes change, so the
           input keeps its DOM node, and with it focus, when the first turn
           or loaded history fills the list. That holds while the list stays
-          the single `{!empty && …}` slot before this one. */}
+          the single `{!empty && …}` slot before this one, and the new
+          chat's heading a slot of its own before the input's div. */}
       <div
         className={
           empty
@@ -479,6 +485,11 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
             : "border-t p-4"
         }
       >
+        {empty && (
+          <h2 className="mb-6 max-w-2xl text-center text-3xl leading-tight text-balance sm:text-[38px]">
+            What do you feel like watching?
+          </h2>
+        )}
         <div className={empty ? "w-full max-w-md" : undefined}>
           <ChatInput
             value={inputValue}

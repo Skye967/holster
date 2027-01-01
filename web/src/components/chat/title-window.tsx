@@ -1,8 +1,10 @@
 import { Bookmark, BookmarkCheck, RotateCcw, Star } from "lucide-react"
 import Image from "next/image"
+import { useState } from "react"
 
 import type { TitleCardProps } from "@/components/chat/title-card"
 import { WindowWhereToWatch } from "@/components/chat/where-to-watch"
+import { ErrorMessage } from "@/components/error-message"
 import { Button } from "@/components/ui/button"
 import type { AgentPick } from "@/lib/chat-socket"
 import { formatRuntime, isRated, showFacts } from "@/lib/title-facts"
@@ -33,7 +35,7 @@ export function TitleFacts({
       )}
       {isRated(pick) && (
         <span className="flex items-center gap-0.5">
-          <Star className="size-[1em] fill-current" aria-hidden />
+          <Star className="size-[1em] fill-current text-primary" aria-hidden />
           {pick.vote_average.toFixed(1)}
         </span>
       )}
@@ -55,16 +57,20 @@ export function TitleWindowFrame({
   children: React.ReactNode
 }) {
   const poster =
-    "aspect-2/3 w-32 shrink-0 self-center rounded-lg bg-muted object-cover sm:w-56 sm:self-start"
+    "aspect-2/3 w-32 shrink-0 self-center rounded-xl bg-muted object-cover sm:w-56 sm:self-start"
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
       {posterUrl ? (
+        // Hidden while use-poster-flight.ts's copy flies to or from it. Read
+        // from the window rather than set on this image, because the loading
+        // frame and the loaded one are two images, swapped mid-flight.
         <Image
           src={posterUrl}
           alt=""
           width={256}
           height={384}
-          className={poster}
+          data-window-poster=""
+          className={cn(poster, "in-data-poster-flight:invisible")}
         />
       ) : (
         <div className={poster} />
@@ -72,6 +78,24 @@ export function TitleWindowFrame({
       <div className="min-w-0 flex-1 space-y-4">{children}</div>
     </div>
   )
+}
+
+// A save's bookmark pop, only for the press that saved: call pop() on that
+// press, and spread popProps on the saved icon. A title already saved doesn't
+// pop as it loads, and neither does a save made elsewhere later: the pop is
+// cleared once it has played, or when the title is no longer saved, which
+// unmounts the icon before its animation can end. Under "reduce motion" it
+// still plays, in globals.css's 1ms, so it still clears.
+export function useSavePop(saved: boolean) {
+  const [popping, setPopping] = useState(false)
+  if (popping && !saved) setPopping(false)
+  return {
+    pop: () => setPopping(true),
+    popProps: {
+      className: popping ? "animate-bookmark-pop" : undefined,
+      onAnimationEnd: () => setPopping(false),
+    },
+  }
 }
 
 // What a title's details window shows below its title, which
@@ -96,6 +120,7 @@ export function TitleWindow({
 }) {
   const show = showFacts(pick)
   const { saved, judgment, locked } = verdictState(verdict, pending)
+  const { pop, popProps } = useSavePop(saved)
   const button = "h-11 aria-disabled:opacity-50 sm:h-8"
 
   return (
@@ -112,11 +137,12 @@ export function TitleWindow({
           aria-pressed={saved}
           disabled={locked}
           focusableWhenDisabled
-          onClick={() =>
+          onClick={() => {
+            if (!saved) pop()
             toggleSave(pick, verdict, onSetVerdict, onClearVerdict)
-          }
+          }}
         >
-          {saved ? <BookmarkCheck /> : <Bookmark />}
+          {saved ? <BookmarkCheck {...popProps} /> : <Bookmark />}
           Save to watchlist
         </Button>
         {JUDGMENTS.map((j) => (
@@ -150,9 +176,9 @@ export function TitleWindow({
         )}
       </div>
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <ErrorMessage role="alert" className="text-sm">
           {error}
-        </p>
+        </ErrorMessage>
       )}
 
       {pick.overview && <p className="text-sm">{pick.overview}</p>}

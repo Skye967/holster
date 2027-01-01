@@ -4,9 +4,13 @@ import { useAuth } from "@clerk/nextjs"
 import { XIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
-import { BrowseDialogContent } from "@/components/browse/browse-dialog"
+import {
+  BrowseDialogContent,
+  WINDOW_TITLE_CLASS,
+} from "@/components/browse/browse-dialog"
 import { useChatSession } from "@/components/chat/chat-session-provider"
 import { TitleCard, type VerdictProps } from "@/components/chat/title-card"
+import { ErrorMessage } from "@/components/error-message"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -175,9 +179,7 @@ function ResultsBrowser({
     <>
       <div className="flex items-start gap-2 border-b p-4">
         <DialogHeader className="min-w-0 flex-1">
-          <DialogTitle className="line-clamp-2 leading-snug">
-            {title}
-          </DialogTitle>
+          <DialogTitle className={WINDOW_TITLE_CLASS}>{title}</DialogTitle>
           {(totals || note) && (
             <DialogDescription>
               {totals && countText(totals)}
@@ -232,14 +234,14 @@ function ResultsBrowser({
             </div>
           )
         ) : rejected ? (
-          <p role="alert" className="text-sm text-destructive">
+          <ErrorMessage role="alert" className="text-sm">
             Can&apos;t page through this search — try asking again in chat.
-          </p>
+          </ErrorMessage>
         ) : error ? (
           <div className="flex items-center gap-2">
-            <p role="alert" className="text-sm text-destructive">
+            <ErrorMessage role="alert" className="text-sm">
               {error.text}
-            </p>
+            </ErrorMessage>
             <Button
               variant="outline"
               size="sm"

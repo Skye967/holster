@@ -20,9 +20,7 @@ export default async function OnboardingPage() {
 
   return (
     <div className="p-6">
-      <h1 className="text-lg font-semibold tracking-tight">
-        What do you subscribe to?
-      </h1>
+      <h1>What do you subscribe to?</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         Pick your streaming services so recommendations only show what you can
         actually watch.

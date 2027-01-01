@@ -296,8 +296,9 @@ a 429 on the row list and a row's cards once a second, up to `MAX_RETRIES` times
 (`web/src/components/browse/`) that requests each row when it comes near the screen.
 Built on the web server, every guest's rows would reach the gateway from the web server's
 one address, and `guestIP` would put all guests in one rows bucket. Guests behind one
-network still share a bucket. The landing page is the one server-side caller
-(`web/src/lib/landing.ts`): the web server reaches the gateway on the internal network
+network still share a bucket. The landing page's posters are the one server-side caller
+(`web/src/lib/landing.ts`), shown there and beside the sign-in and sign-up forms from the
+same saved data: the web server reaches the gateway on the internal network
 (`GATEWAY_SERVICE_URL`), so its calls have a bucket of their own (under `bun run dev` on
 the host they share localhost's with the browser), and it makes one fetch at a time,
 saved for a day for every visitor, with a pause after a failure.

@@ -52,9 +52,9 @@ export function SeeAllTile({
     <DialogTrigger
       handle={handle}
       aria-label={`See all ${heading}`}
-      className="flex aspect-2/3 w-full flex-col items-center justify-center gap-2 rounded-md border text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="flex aspect-2/3 w-full flex-col items-center justify-center gap-2 rounded-lg border text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <ArrowRight className="size-5" aria-hidden />
+      <ArrowRight className="size-5 text-primary" aria-hidden />
       See all
     </DialogTrigger>
   )

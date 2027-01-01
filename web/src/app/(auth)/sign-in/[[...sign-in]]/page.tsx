@@ -5,9 +5,5 @@ import { SignIn } from "@clerk/nextjs"
 // that at /signed-in too, so a guest's picks are carried into the account
 // either way.
 export default function SignInPage() {
-  return (
-    <div className="flex min-h-screen items-center justify-center">
-      <SignIn fallbackRedirectUrl="/signed-in" />
-    </div>
-  )
+  return <SignIn fallbackRedirectUrl="/signed-in" />
 }
