@@ -12,7 +12,7 @@ import {
   Tv,
 } from "lucide-react"
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { LoadError } from "@/components/browse/load-error"
@@ -41,6 +41,7 @@ import {
   type ConversationSummary,
 } from "@/lib/conversations"
 import { signInHref } from "@/lib/guest"
+import { SIDE_PARAM, browseHref, parseSide } from "@/lib/rows"
 
 const nav = [
   { title: "Home", href: "/browse", icon: House },
@@ -58,6 +59,7 @@ const nav = [
 function ConversationsGroup({ guest }: { guest: boolean }) {
   const { getToken, isLoaded } = useAuth()
   const pathname = usePathname()
+  const signIn = useSignInHref()
   const router = useRouter()
   const closeSidebar = useCloseSidebar()
   const [conversations, setConversations] = useState<
@@ -167,7 +169,7 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
       {guest ? (
         <p className="px-2 text-xs text-muted-foreground">
           <Link
-            href={signInHref(pathname)}
+            href={signIn}
             onNavigate={closeSidebar}
             className="text-primary underline underline-offset-4"
           >
@@ -215,10 +217,21 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
   )
 }
 
+// Back to this page after signing in, and on Browse to the side a link opened.
+// No other query is kept: /onboarding's would tick again a service the visitor
+// has unticked since (streaming-picker.tsx's stripCarried).
+function useSignInHref() {
+  const pathname = usePathname()
+  const side = parseSide(useSearchParams().get(SIDE_PARAM))
+  return signInHref(
+    pathname === "/browse" && side ? browseHref(side) : pathname,
+  )
+}
+
 // Credits stays reachable for a guest: TMDB and JustWatch attribution is a
 // shipping requirement (CLAUDE.md), not something behind the user menu.
 function GuestMenu() {
-  const pathname = usePathname()
+  const signIn = useSignInHref()
   const closeSidebar = useCloseSidebar()
 
   return (
@@ -227,7 +240,7 @@ function GuestMenu() {
         <SidebarMenuButton
           size="lg"
           render={
-            <Link href={signInHref(pathname)} onNavigate={closeSidebar}>
+            <Link href={signIn} onNavigate={closeSidebar}>
               <LogIn />
               <span>Sign in</span>
             </Link>
@@ -259,6 +272,10 @@ export function AppSidebar({ guest }: { guest: boolean }) {
       <SidebarHeader className="px-3 py-1.5">
         <Link
           href="/browse"
+          // On Browse itself the side in the address makes this a different
+          // link, which would otherwise add a second Browse for Back to step
+          // through.
+          replace={pathname === "/browse"}
           onNavigate={closeSidebar}
           className="flex min-h-11 w-fit items-center px-2 font-heading text-[23px] font-extrabold tracking-tight font-stretch-expanded"
         >
@@ -292,6 +309,8 @@ export function AppSidebar({ guest }: { guest: boolean }) {
                             ? pathname
                             : item.href
                         }
+                        // So Home adds no second Browse to the history.
+                        replace={pathname === item.href}
                         onNavigate={closeSidebar}
                       >
                         <item.icon />

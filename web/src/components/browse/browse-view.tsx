@@ -2,33 +2,170 @@
 
 import { useAuth } from "@clerk/nextjs"
 import Link from "next/link"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 
 import { BrowseRow } from "@/components/browse/browse-row"
 import { RowPlaceholder } from "@/components/browse/card-row"
 import { LoadError } from "@/components/browse/load-error"
+import type { VerdictProps } from "@/components/chat/title-card"
+import { SideSwitch } from "@/components/side-switch"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useVerdicts } from "@/hooks/use-verdicts"
 import { gatewayErrorText } from "@/lib/gateway"
 import {
   ROWS_FAILED_TEXT,
+  SIDES,
+  SIDE_COOKIE,
+  SIDE_PARAM,
+  browseHref,
+  fetchRowCards,
   fetchRows,
+  parseSide,
   retryRateLimited,
+  type RowCards,
   type RowEntry,
+  type Side,
 } from "@/lib/rows"
 
-// guestProviders is null for an account; a guest's ticked services otherwise.
-// The cookie that holds them is httpOnly, so they reach the browser's code
-// only as this prop.
+// A year. Safari keeps a cookie written by script for 7 days at most, so there
+// a side not tapped for a week is forgotten.
+const SIDE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
+
+// What an empty side says there aren't enough of.
+const SIDE_TITLES: Record<Side, string> = {
+  mix: "titles",
+  movies: "movies",
+  shows: "TV shows",
+}
+
+function readSideCookie(): Side {
+  const match = document.cookie.match(
+    new RegExp(`(?:^|; )${SIDE_COOKIE}=([^;]*)`),
+  )
+  return parseSide(match?.[1]) ?? "mix"
+}
+
+const noSubscription = () => () => {}
+
+// The side last tapped on this device. Read from the cookie when this mounts
+// in the browser, because Back can mount it from a page the server sent before
+// the last tap. useSyncExternalStore is what makes that safe: the first render
+// of a page the server drew uses the server's answer. Held in state after
+// that, so a tap in another tab doesn't switch this one.
+function useRememberedSide(fromServer: Side) {
+  const atMount = useSyncExternalStore(
+    noSubscription,
+    readSideCookie,
+    () => fromServer,
+  )
+  const [side, setSide] = useState(atMount)
+  const remember = (next: Side) => {
+    document.cookie = `${SIDE_COOKIE}=${next}; path=/; max-age=${SIDE_COOKIE_MAX_AGE}`
+    setSide(next)
+  }
+  return [side, remember] as const
+}
+
+// The switch and the side it is on. guestProviders is null for an account; a
+// guest's ticked services otherwise. The cookie that holds them is httpOnly,
+// so they reach the browser's code only as this prop.
 export function BrowseView({
   guestProviders,
+  rememberedSide,
 }: {
   guestProviders: number[] | null
+  rememberedSide: Side
 }) {
   // The first array, kept: a server re-render sends the same services as a new
   // one, which would refetch every row. browse/page.tsx's key remounts this
   // when they really change.
   const [providers] = useState(guestProviders)
+  const [remembered, remember] = useRememberedSide(rememberedSide)
+  // The link wins, and opening one doesn't change what is remembered.
+  const side = parseSide(useSearchParams().get(SIDE_PARAM)) ?? remembered
+
+  // Sides opened since the page mounted. Each stays mounted, hidden while
+  // another shows, so going back to it loads nothing again. One left while
+  // loading finishes the rows it has asked for; the rest wait, because a
+  // hidden row never comes near the screen.
+  const [opened, setOpened] = useState<Side[]>([side])
+  if (!opened.includes(side)) setOpened([...opened, side])
+
+  // Here rather than in each side, so a title saved on one is saved on all.
+  const [retries, setRetries] = useState(0)
+  const verdictProps = useVerdicts(providers !== null, retries)
+  const countRetry = useCallback(() => setRetries((n) => n + 1), [])
+
+  // A row's cards are the same on every side it is on, and one side can spend
+  // most of the gateway's rows burst, so each row is asked for once. One that
+  // fails is forgotten, so the next try, from any side, asks again.
+  const { getToken } = useAuth()
+  const cardsByRow = useRef(new Map<string, Promise<RowCards>>())
+  const loadCards = useCallback(
+    (rowId: string) => {
+      const kept = cardsByRow.current.get(rowId)
+      if (kept) return kept
+      const cards = fetchRowCards(rowId, providers, getToken)
+      cardsByRow.current.set(rowId, cards)
+      cards.catch(() => cardsByRow.current.delete(rowId))
+      return cards
+    },
+    [providers, getToken],
+  )
+
+  // The native replaceState, which Next's router picks up without asking the
+  // server for the page. Replaced, not pushed, so Back leaves Browse.
+  const select = (next: Side) => {
+    remember(next)
+    window.history.replaceState(null, "", browseHref(next))
+  }
+
+  return (
+    <>
+      <div className="mb-6">
+        <SideSwitch
+          label="What to browse"
+          options={SIDES}
+          value={side}
+          onChange={select}
+        />
+      </div>
+      {opened.map((value) => (
+        <div key={value} hidden={value !== side}>
+          <BrowseSide
+            side={value}
+            guestProviders={providers}
+            loadCards={loadCards}
+            onRetry={countRetry}
+            {...verdictProps}
+          />
+        </div>
+      ))}
+    </>
+  )
+}
+
+interface BrowseSideProps extends VerdictProps {
+  side: Side
+  guestProviders: number[] | null
+  loadCards: (rowId: string) => Promise<RowCards>
+  onRetry: () => void
+}
+
+// Memoized so that a tap on the switch doesn't redraw every card on the sides
+// already open. Each prop has to keep its identity for that to work.
+const BrowseSide = memo(function BrowseSide({
+  onRetry,
+  ...props
+}: BrowseSideProps) {
   // "Try again" starts over by mounting a new BrowseRows.
   const [attempt, setAttempt] = useState(0)
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -38,6 +175,7 @@ export function BrowseView({
   const retry = () => {
     wrapperRef.current?.focus()
     setAttempt((n) => n + 1)
+    onRetry()
   }
 
   return (
@@ -46,18 +184,18 @@ export function BrowseView({
       tabIndex={-1}
       className="outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <BrowseRows key={attempt} guestProviders={providers} onRetry={retry} />
+      <BrowseRows key={attempt} onRetry={retry} {...props} />
     </div>
   )
-}
+})
 
 function BrowseRows({
+  side,
   guestProviders,
+  loadCards,
   onRetry,
-}: {
-  guestProviders: number[] | null
-  onRetry: () => void
-}) {
+  ...verdictProps
+}: BrowseSideProps) {
   const { getToken, isLoaded } = useAuth()
   const guest = guestProviders !== null
   // A guest needs nothing from Clerk, so its list doesn't wait. Derived rather
@@ -71,7 +209,6 @@ function BrowseRows({
   const [hidden, setHidden] = useState<Map<string, string | null>>(
     () => new Map(),
   )
-  const verdictProps = useVerdicts(guest)
 
   const hide = useCallback((rowId: string, error: string | null) => {
     setHidden((prev) => new Map(prev).set(rowId, error))
@@ -81,7 +218,7 @@ function BrowseRows({
     if (!ready) return
     const controller = new AbortController()
     const { signal } = controller
-    retryRateLimited(() => fetchRows(guestProviders, getToken), signal)
+    retryRateLimited(() => fetchRows(side, guestProviders, getToken), signal)
       .then((data) => {
         if (!signal.aborted) setRows(data)
       })
@@ -91,7 +228,7 @@ function BrowseRows({
         }
       })
     return () => controller.abort()
-  }, [ready, guestProviders, getToken])
+  }, [ready, side, guestProviders, getToken])
 
   // A row that fails is dropped without a word while others show. With none
   // left, any failure makes it "something broke"; only when every row was
@@ -110,7 +247,8 @@ function BrowseRows({
   if (allHidden) {
     return (
       <p className="text-sm text-muted-foreground">
-        There aren&apos;t enough titles on your services to fill a row —{" "}
+        There aren&apos;t enough {SIDE_TITLES[side]} on your services to fill a
+        row —{" "}
         <Link
           href="/services"
           className="text-primary underline underline-offset-4"
@@ -143,6 +281,7 @@ function BrowseRows({
           row={row}
           eager={i === 0}
           guestProviders={guestProviders}
+          loadCards={loadCards}
           onHide={hide}
           {...verdictProps}
         />

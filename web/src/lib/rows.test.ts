@@ -6,6 +6,7 @@ import {
   fetchRowPage,
   fetchRows,
   fetchTitleDetails,
+  parseSide,
   retryRateLimited,
 } from "./rows"
 
@@ -21,6 +22,22 @@ const card = {
 const noToken = (() => {
   throw new Error("a guest request asked for a token")
 }) as never
+
+describe("parseSide", () => {
+  test("accepts the three sides", () => {
+    expect(["mix", "movies", "shows"].map(parseSide)).toEqual([
+      "mix",
+      "movies",
+      "shows",
+    ])
+  })
+
+  test("treats anything else as not there", () => {
+    for (const value of [null, undefined, "", "Movies", "tv", ["mix"]]) {
+      expect(parseSide(value)).toBeNull()
+    }
+  })
+})
 
 describe("the row requests", () => {
   const originalFetch = globalThis.fetch
@@ -41,10 +58,10 @@ describe("the row requests", () => {
     const rows = [{ id: "comedy-movies", heading: "Comedy movies" }]
     const calls = stub(200, rows)
 
-    expect(await fetchRows(null, getToken)).toEqual(rows)
+    expect(await fetchRows("movies", null, getToken)).toEqual(rows)
 
     const { url, init } = calls[0]
-    expect(url.endsWith("/api/rows")).toBe(true)
+    expect(url.endsWith("/api/rows?side=movies")).toBe(true)
     expect(init.method ?? "GET").toBe("GET")
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer token")
   })
@@ -52,9 +69,9 @@ describe("the row requests", () => {
   test("a guest's list uses the guest route with no token", async () => {
     const calls = stub(200, [])
 
-    await fetchRows([8], noToken)
+    await fetchRows("shows", [8], noToken)
 
-    expect(calls[0].url.endsWith("/guest/rows")).toBe(true)
+    expect(calls[0].url.endsWith("/guest/rows?side=shows")).toBe(true)
     expect(new Headers(calls[0].init.headers).has("Authorization")).toBe(false)
   })
 
@@ -122,7 +139,7 @@ describe("the row requests", () => {
 
   test("a 429 is a RowsRateLimitedError", async () => {
     stub(429)
-    await expect(fetchRows([8], getToken)).rejects.toBeInstanceOf(
+    await expect(fetchRows("mix", [8], getToken)).rejects.toBeInstanceOf(
       RowsRateLimitedError,
     )
   })

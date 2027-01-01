@@ -17,6 +17,7 @@ import {
   RowItem,
 } from "@/components/browse/card-row"
 import { SeeAllContent, SeeAllTile } from "@/components/browse/see-all-dialog"
+import { SideSwitch } from "@/components/side-switch"
 import { Button } from "@/components/ui/button"
 import {
   createDialogHandle,
@@ -309,29 +310,16 @@ function WatchlistList() {
         <>
           {split && items.length > 0 && (
             <>
-              <div
-                role="group"
-                aria-label="Movies or shows"
-                // No glow under the side that's on: it would spill past the
-                // switch's border.
-                className="mb-6 inline-flex gap-1 rounded-lg border p-1"
-              >
-                <Button
-                  variant={split.shown === "movie" ? "default" : "ghost"}
-                  className="h-11 shadow-none sm:h-8"
-                  aria-pressed={split.shown === "movie"}
-                  onClick={() => setSide("movie")}
-                >
-                  Movies {split.movieCount}
-                </Button>
-                <Button
-                  variant={split.shown === "tv" ? "default" : "ghost"}
-                  className="h-11 shadow-none sm:h-8"
-                  aria-pressed={split.shown === "tv"}
-                  onClick={() => setSide("tv")}
-                >
-                  Shows {split.showCount}
-                </Button>
+              <div className="mb-6">
+                <SideSwitch
+                  label="Movies or shows"
+                  options={[
+                    { value: "movie", label: `Movies ${split.movieCount}` },
+                    { value: "tv", label: `Shows ${split.showCount}` },
+                  ]}
+                  value={split.shown}
+                  onChange={setSide}
+                />
               </div>
               {(split.shown === "movie"
                 ? split.movieCount

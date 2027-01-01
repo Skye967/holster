@@ -8,6 +8,32 @@ export interface RowEntry {
   heading: string
 }
 
+// The sides of Browse, in the switch's order. The values mirror
+// gateway/rows.go's rowSide, which refuses any other.
+export const SIDES = [
+  { value: "mix", label: "Mix" },
+  { value: "movies", label: "Movies" },
+  { value: "shows", label: "TV shows" },
+] as const
+
+export type Side = (typeof SIDES)[number]["value"]
+
+// The side in Browse's link, and the cookie that holds the one last tapped.
+export const SIDE_PARAM = "side"
+export const SIDE_COOKIE = "browse_side"
+
+// The only parser for both, which anyone can edit: anything but a side is
+// null, as if it weren't there. An array is a parameter given twice.
+export function parseSide(
+  value: string | string[] | null | undefined,
+): Side | null {
+  return SIDES.find((side) => side.value === value)?.value ?? null
+}
+
+export function browseHref(side: Side): string {
+  return `/browse?${SIDE_PARAM}=${side}`
+}
+
 export interface RowCard {
   tmdb_id: number
   media_type: "movie" | "tv"
@@ -83,12 +109,13 @@ async function rowsFetch<T>(
   return res.json()
 }
 
-// Today's rows, in page order.
+// One side's rows for today, in page order.
 export function fetchRows(
+  side: Side,
   providers: number[] | null,
   getToken: GetToken,
 ): Promise<RowEntry[]> {
-  return rowsFetch("/rows", null, providers, getToken)
+  return rowsFetch(`/rows?side=${side}`, null, providers, getToken)
 }
 
 // The cards one row shows today.
@@ -131,9 +158,11 @@ export async function fetchTitleDetails(
 
 // The gateway refills one request a second for all of a caller's rows
 // together, so of the rows refused at the same moment only one gets through
-// each second. The bound leaves room for a page's 17 rows to take turns, but
-// is no guarantee: guests are counted by IP address, so those on one network
-// share the refill.
+// each second. The bound leaves room for all three sides opened at once: 3
+// lists and 34 different rows in season (rows.py's SIDES), less the burst of 20
+// (defaultRowRateBurst), leaves 17 to take turns. It is no guarantee: "See
+// all" pages spend the same limit, and guests are counted by IP address, so
+// those on one network share the refill.
 const MAX_RETRIES = 20
 
 // Repeats a request while the gateway answers 429, and only then: any other
