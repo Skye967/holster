@@ -18,6 +18,7 @@ from holster_catalog.rows import (
     PICK_ID,
     PICK_POOL,
     ROWS,
+    SIDES,
     RowCache,
     RowCardsRequest,
     RowPageRequest,
@@ -136,7 +137,7 @@ def test_the_browse_day_refuses_a_naive_datetime() -> None:
 
 
 def test_row_ids_are_unique_lowercase_slugs() -> None:
-    all_ids = [r.id for r in ROWS + PICK_POOL]
+    all_ids = [r.id for r in ROWS]
     assert len(set(all_ids)) == len(all_ids)
     assert PICK_ID not in all_ids
     for row_id in [*all_ids, PICK_ID]:
@@ -145,7 +146,7 @@ def test_row_ids_are_unique_lowercase_slugs() -> None:
 
 def test_every_rows_genres_exist_for_its_media_type() -> None:
     """discover_page() drops a genre it does not know and searches without it."""
-    for row in ROWS + PICK_POOL:
+    for row in ROWS:
         for name in row.genres + row.without_genres:
             assert is_genre_resolved(row.media_type, name), (row.id, name)
 
@@ -153,21 +154,21 @@ def test_every_rows_genres_exist_for_its_media_type() -> None:
 def test_a_row_sorted_by_rating_sets_its_own_vote_minimum() -> None:
     """The rating sort's own floor is sized for a narrow chat search; across a
     whole catalog it lets in titles few people have rated."""
-    for row in ROWS + PICK_POOL:
+    for row in ROWS:
         if row.sort_by == "vote_average.desc":
             assert row.min_vote_count is not None, row.id
 
 
 def test_a_row_sorted_by_newest_is_not_shuffled() -> None:
     """Its heading promises an order."""
-    for row in ROWS + PICK_POOL:
+    for row in ROWS:
         if row.sort_by == "newest":
             assert not row.shuffled, row.id
 
 
 def test_a_season_starts_before_it_ends() -> None:
     """One that ran past 31 December would never be in season."""
-    for row in ROWS + PICK_POOL:
+    for row in ROWS:
         if row.season is not None:
             start, end = row.season
             assert start <= end, row.id
@@ -176,37 +177,148 @@ def test_a_season_starts_before_it_ends() -> None:
 # --- the row list -----------------------------------------------------------
 
 
-def test_the_row_list_out_of_season_is_sixteen_rows_in_table_order() -> None:
-    listed = row_list(JUNE)
+MIX_OUT_OF_SEASON = [
+    ("popular-new-movies", "Popular new movies"),
+    ("popular-new-shows", "Popular new shows"),
+    ("comedy-movies", "Comedy movies"),
+    ("drama-shows", "Drama shows"),
+    ("action-movies", "Action movies"),
+    ("crime-shows", "Crime shows"),
+    ("critically-acclaimed-movies", "Critically acclaimed movies"),
+    ("comedy-shows", "Comedy shows"),
+    ("hidden-gem-movies", "Hidden gem movies"),
+    ("critically-acclaimed-shows", "Critically acclaimed shows"),
+    ("rom-coms", "Rom-coms"),
+    ("horror-movies", "Horror movies"),
+    ("documentary-series", "Documentary series"),
+    ("family-movie-night", "Family movie night"),
+    ("90s-throwback-movies", "90s throwback movies"),
+    (PICK_ID, "Today's pick"),
+]
+MOVIES_OUT_OF_SEASON = [
+    ("popular-new-movies", "Popular new"),
+    ("comedy-movies", "Comedy"),
+    ("action-movies", "Action"),
+    ("thriller-movies", "Thriller"),
+    ("critically-acclaimed-movies", "Critically acclaimed"),
+    ("hidden-gem-movies", "Hidden gems"),
+    ("horror-movies", "Horror"),
+    ("newest-movies", "Newest"),
+    ("rom-coms", "Rom-coms"),
+    ("sci-fi-movies", "Sci-fi"),
+    ("family-movie-night", "Family movie night"),
+    ("drama-movies", "Drama"),
+    ("90s-throwback-movies", "90s throwback"),
+    ("2000s-movies", "2000s"),
+    ("world-cinema", "World cinema"),
+    ("documentary-movies", "Documentaries"),
+]
+TV_SHOWS = [
+    ("popular-new-shows", "Popular new"),
+    ("drama-shows", "Drama"),
+    ("crime-shows", "Crime"),
+    ("comedy-shows", "Comedy"),
+    ("critically-acclaimed-shows", "Critically acclaimed"),
+    ("hidden-gem-shows", "Hidden gems"),
+    ("reality-shows", "Reality"),
+    ("newest-shows", "Newest"),
+    ("sci-fi-shows", "Sci-fi"),
+    ("mystery-shows", "Mystery"),
+    ("korean-dramas", "Korean dramas"),
+    ("anime-series", "Anime"),
+    ("documentary-series", "Documentaries"),
+    ("action-shows", "Action"),
+    ("family-shows", "Family"),
+    ("90s-throwback-shows", "90s throwback"),
+]
 
-    assert [e["heading"] for e in listed] == [
-        "Popular new movies",
-        "Popular new shows",
-        "Comedy movies",
-        "Drama shows",
-        "Action movies",
-        "Crime shows",
-        "Critically acclaimed movies",
-        "Comedy shows",
-        "Horror movies",
-        "Critically acclaimed shows",
-        "Family movie night",
-        "Documentary series",
-        "90s throwback movies",
-        "Newest shows",
-        "Hidden gem movies",
-        "Today's pick",
-    ]
-    assert listed[2] == {"id": "comedy-movies", "heading": "Comedy movies"}
-    assert listed[-1]["id"] == PICK_ID
+
+def entries(pairs: list[tuple[str, str]]) -> list[rows.RowEntry]:
+    return [rows.RowEntry(id=row_id, heading=heading) for row_id, heading in pairs]
 
 
-def test_the_holiday_row_is_third_in_season() -> None:
-    listed = row_list(noon(date(2026, 12, 15)))
+@pytest.mark.parametrize(
+    ("side", "expected"),
+    [
+        ("mix", MIX_OUT_OF_SEASON),
+        ("movies", MOVIES_OUT_OF_SEASON),
+        ("shows", TV_SHOWS),
+    ],
+)
+def test_each_sides_rows_out_of_season_in_page_order(
+    side: rows.BrowseSide, expected: list[tuple[str, str]]
+) -> None:
+    assert row_list(JUNE, side) == entries(expected)
 
-    assert len(listed) == 17
-    assert listed[2] == {"id": "holiday-movies", "heading": "Holiday movies"}
-    assert listed[3]["id"] == "comedy-movies"
+
+def test_no_side_is_mix() -> None:
+    assert row_list(JUNE) == row_list(JUNE, "mix")
+
+
+def test_the_holiday_row_is_third_on_mix_and_movies_in_season() -> None:
+    day = noon(date(2026, 12, 15))
+    mix, movies, tv = (row_list(day, side) for side in ("mix", "movies", "shows"))
+
+    assert mix == entries(
+        [
+            *MIX_OUT_OF_SEASON[:2],
+            ("holiday-movies", "Holiday movies"),
+            *MIX_OUT_OF_SEASON[2:],
+        ]
+    )
+    assert movies == entries(
+        [
+            *MOVIES_OUT_OF_SEASON[:2],
+            ("holiday-movies", "Holiday"),
+            *MOVIES_OUT_OF_SEASON[2:],
+        ]
+    )
+    assert tv == entries(TV_SHOWS)
+
+
+@pytest.mark.parametrize("side", ["mix", "movies", "shows"])
+def test_no_side_lists_a_row_twice(side: rows.BrowseSide) -> None:
+    ids = [row_id for row_id, _ in SIDES[side]]
+    assert len(ids) == len(set(ids))
+
+
+@pytest.mark.parametrize(("side", "media_type"), [("movies", "movie"), ("shows", "tv")])
+def test_a_type_side_lists_only_its_type(
+    side: rows.BrowseSide, media_type: str
+) -> None:
+    assert {rows._row(row_id).media_type for row_id, _ in SIDES[side]} == {media_type}
+
+
+def test_the_pick_is_every_row_not_on_mix() -> None:
+    assert sorted(row.id for row in PICK_POOL) == sorted(
+        [
+            # On Movies.
+            "thriller-movies",
+            "newest-movies",
+            "sci-fi-movies",
+            "drama-movies",
+            "2000s-movies",
+            "world-cinema",
+            "documentary-movies",
+            # On TV shows.
+            "hidden-gem-shows",
+            "reality-shows",
+            "newest-shows",
+            "sci-fi-shows",
+            "mystery-shows",
+            "korean-dramas",
+            "anime-series",
+            "action-shows",
+            "family-shows",
+            "90s-throwback-shows",
+            # On no side.
+            "80s-classic-movies",
+            "western-movies",
+            "war-movies",
+            "music-movies",
+            "history-movies",
+        ]
+    )
 
 
 @pytest.mark.parametrize(
@@ -444,14 +556,29 @@ def test_popular_new_reads_ninety_one_days_back_from_the_browse_day() -> None:
     assert params["vote_count.gte"] == str(MIN_VOTE_COUNT_NEWEST)
 
 
-def test_a_decade_row_sends_both_year_bounds() -> None:
+@pytest.mark.parametrize(
+    ("row_id", "first", "last"),
+    [("90s-throwback-movies", "1990", "1999"), ("2000s-movies", "2000", "2009")],
+)
+def test_a_decade_row_sends_both_year_bounds(
+    row_id: str, first: str, last: str
+) -> None:
     fake = FakeTMDB()
 
-    cards(fake, "90s-throwback-movies")
+    cards(fake, row_id)
 
     params = fake.params_for("/discover/movie")
-    assert params["primary_release_date.gte"] == "1990-01-01"
-    assert params["primary_release_date.lte"] == "1999-12-31"
+    assert params["primary_release_date.gte"] == f"{first}-01-01"
+    assert params["primary_release_date.lte"] == f"{last}-12-31"
+
+
+def test_rom_coms_sends_romance_and_comedy_both() -> None:
+    fake = FakeTMDB()
+
+    cards(fake, "rom-coms")
+
+    # 10749 is romance and 35 comedy; a comma is TMDB's "and".
+    assert fake.params_for("/discover/movie")["with_genres"] == "10749,35"
 
 
 def test_the_holiday_row_sends_its_keyword_id_with_no_lookup() -> None:
@@ -468,7 +595,7 @@ def test_the_holiday_row_sends_its_keyword_id_with_no_lookup() -> None:
 
 @pytest.mark.parametrize("row_id", ["korean-dramas", "anime-series", "world-cinema"])
 def test_a_world_row_sends_its_languages(row_id: str) -> None:
-    row = next(r for r in PICK_POOL if r.id == row_id)
+    row = rows._row(row_id)
     fake = FakeTMDB()
 
     cards(fake, row_id)
@@ -497,10 +624,6 @@ def test_a_hidden_gem_row_sends_its_rating_and_vote_band(
     assert params["vote_count.gte"] == "200"
     assert params["vote_count.lte"] == ceiling
     assert "without_genres" not in params
-
-
-def test_sci_fi_movies_and_hidden_gem_shows_are_in_the_pool() -> None:
-    assert {"sci-fi-movies", "hidden-gem-shows"} <= {row.id for row in PICK_POOL}
 
 
 # --- the pick ---------------------------------------------------------------
@@ -671,7 +794,7 @@ def test_a_rows_page_leaves_out_a_title_with_no_poster() -> None:
 def test_every_row_in_the_table_builds_a_search_tmdb_accepts() -> None:
     """discover_page() refuses some pairs of arguments, such as a release
     window beside a year."""
-    for row in ROWS + PICK_POOL:
+    for row in ROWS:
         row_page_of(FakeTMDB(), row.id, 1)
 
 

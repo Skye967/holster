@@ -46,17 +46,26 @@ func TestBrowseRoutesCallTheAgent(t *testing.T) {
 	const cards = `{"id":"war-movies","heading":"Today's pick: War movies","cards":[` + card + `],"total_results":90}`
 	const page = `{"cards":[` + card + `],"page":3,"total_pages":62,"total_results":1240}`
 	const list = `[{"id":"comedy-movies","heading":"Comedy movies"}]`
+	const shortList = `[{"id":"comedy-movies","heading":"Comedy"}]`
 	cases := []struct {
 		name, method, path, body           string
 		wantMethod, wantPath, wantBody     string
 		agentReply, wantReply, contentType string
 	}{
 		{"account list", "GET", "/api/rows", "",
-			"GET", "/rows", "", list, list, ""},
+			"GET", "/rows?side=mix", "", list, list, ""},
 		{"guest list", "GET", "/guest/rows", "",
-			"GET", "/rows", "", list, list, ""},
+			"GET", "/rows?side=mix", "", list, list, ""},
+		{"empty side", "GET", "/guest/rows?side=", "",
+			"GET", "/rows?side=mix", "", list, list, ""},
+		{"account movies", "GET", "/api/rows?side=movies", "",
+			"GET", "/rows?side=movies", "", shortList, shortList, ""},
+		{"guest shows", "GET", "/guest/rows?side=shows", "",
+			"GET", "/rows?side=shows", "", shortList, shortList, ""},
+		{"account mix", "GET", "/api/rows?side=mix", "",
+			"GET", "/rows?side=mix", "", list, list, ""},
 		{"null list", "GET", "/api/rows", "",
-			"GET", "/rows", "", `null`, `[]`, ""},
+			"GET", "/rows?side=mix", "", `null`, `[]`, ""},
 		{"account cards", "POST", "/api/rows/cards", `{"row_id":"todays-pick","page":2}`,
 			"POST", "/rows/cards", `{"row_id":"todays-pick","watch_region":"GB","watch_providers":[8,9]}`, cards, cards, "application/json"},
 		{"guest cards", "POST", "/guest/rows/cards", `{"row_id":"90s-throwback-movies","providers":[337]}`,
@@ -76,8 +85,8 @@ func TestBrowseRoutesCallTheAgent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, token := newBrowseTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
-				if r.Method != tc.wantMethod || r.URL.Path != tc.wantPath || string(body) != tc.wantBody {
-					t.Errorf("agent got %s %s %s, want %s %s %s", r.Method, r.URL.Path, body, tc.wantMethod, tc.wantPath, tc.wantBody)
+				if r.Method != tc.wantMethod || r.URL.RequestURI() != tc.wantPath || string(body) != tc.wantBody {
+					t.Errorf("agent got %s %s %s, want %s %s %s", r.Method, r.URL.RequestURI(), body, tc.wantMethod, tc.wantPath, tc.wantBody)
 				}
 				if got := r.Header.Get("Content-Type"); got != tc.contentType {
 					t.Errorf("agent got Content-Type %q, want %q", got, tc.contentType)
@@ -206,6 +215,24 @@ func TestBrowseRoutesRejectBadBodies(t *testing.T) {
 				t.Errorf("status = %d, want 400", resp.StatusCode)
 			}
 		})
+	}
+}
+
+// Only the three sides pass, spelled exactly. One token and no refill: a
+// side checked after the rate limiter would turn every refusal after the
+// first into a 429.
+func TestRowListRejectsAnUnknownSide(t *testing.T) {
+	srv, token := newBrowseTestServer(t, func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("agent called at %s for a rejected side", r.URL.RequestURI())
+	}, func(h *Handler) { h.rowLimiters = newRateLimiters(t.Context(), 0, 1, time.Hour, time.Hour) })
+	for _, path := range []string{"/api/rows", "/guest/rows"} {
+		for _, side := range []string{"tv", "Mix", "mix%20", "shows%0A", "todays-pick"} {
+			t.Run(path+" "+side, func(t *testing.T) {
+				if resp := doJSONBody(t, srv, token, http.MethodGet, path+"?side="+side, ""); resp.StatusCode != http.StatusBadRequest {
+					t.Errorf("status = %d, want 400", resp.StatusCode)
+				}
+			})
+		}
 	}
 }
 

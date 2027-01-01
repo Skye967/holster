@@ -5,6 +5,26 @@ All notable changes to `holster-catalog`. The format follows
 [semver](https://semver.org/spec/v2.0.0.html). `holster_catalog.testing` is outside the
 version and is not listed here.
 
+## 0.17.0 - 2026-12-31
+
+### Added
+
+- `BrowseSide`, the browse page's three sides: `"mix"`, `"movies"` and `"shows"`.
+  `row_list(now, side)` answers one side's rows, each with the heading it has
+  there, shorter on Movies and TV shows for most rows ("Comedy", "Popular new").
+  With no side it answers Mix. Only Mix ends with the pick. `row_cards()` still
+  answers with the row's long heading.
+- Three rows: Rom-coms (movies in both romance and comedy), 2000s movies (2000 to
+  2009) and Mystery shows, all shuffled.
+
+### Changed
+
+- Mix's rows are in a new order: movie and show rows take turns for the first
+  ten, with Holiday movies third, just before Comedy movies, while it is listed.
+  Rom-coms joins it and Newest shows leaves it.
+- Today's pick draws from every row not on Mix: Newest shows, 2000s movies and
+  Mystery shows join it, which changes which row is the pick on most days.
+
 ## 0.16.0 - 2026-12-28
 
 ### Added

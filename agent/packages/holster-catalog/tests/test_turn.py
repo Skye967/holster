@@ -1070,6 +1070,7 @@ def test_a_state_no_run_ends_on_is_no_outcome() -> None:
 def test_all_is_the_public_api() -> None:
     """The version covers these names, so changing the list is a release."""
     assert holster_catalog.__all__ == [
+        "BrowseSide",
         "CatalogGraph",
         "CatalogToolError",
         "ComposedReply",

@@ -307,6 +307,19 @@ def test_rows_lists_ids_and_headings() -> None:
     assert body[-1] == {"id": "todays-pick", "heading": "Today's pick"}
 
 
+def test_rows_lists_one_sides_rows_with_its_headings() -> None:
+    resp = client.get("/rows", params={"side": "shows"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body[0] == {"id": "popular-new-shows", "heading": "Popular new"}
+    assert "todays-pick" not in [e["id"] for e in body]
+
+
+def test_rows_refuses_an_unknown_side() -> None:
+    assert client.get("/rows", params={"side": "tv"}).status_code == 422
+
+
 def test_row_cards_returns_slim_cards() -> None:
     fake_tmdb = FakeTMDB()
     fake_tmdb.pages(
