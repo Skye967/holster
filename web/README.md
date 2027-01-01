@@ -7,7 +7,7 @@ Next.js frontend. TypeScript, Tailwind, shadcn/ui, Clerk for auth.
 | Route                       | Purpose                                                                                                                                              |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/`                         | The landing page when signed out with nothing ticked; otherwise redirects to `/onboarding` or `/browse`                                              |
-| `/sign-in`, `/sign-up`      | Clerk-hosted authentication                                                                                                                          |
+| `/sign-in`, `/sign-up`      | Clerk's form beside the landing page's poster wall                                                                                                   |
 | `/chat`, `/chat/[id]`       | One conversation per id; bare `/chat` starts a new one                                                                                               |
 | `/browse`                   | Home: rows of titles on your services                                                                                                                |
 | `/services`                 | Tick the streaming services you subscribe to                                                                                                         |
@@ -19,6 +19,15 @@ Next.js frontend. TypeScript, Tailwind, shadcn/ui, Clerk for auth.
 
 ## Notes
 
+- **One look, always dark.** The colors are `globals.css`'s `:root` settings, with no
+  light version: a warm near-black with an orange glow at the top, and the orange as
+  `--primary`, for main buttons, links, icons, stars and row headings. Text on orange is
+  near-black. An error has a warning icon (`ErrorMessage`), and anything turned on has a
+  fill or a bar as well as orange, since orange is everywhere. The landing page keeps its
+  own neutral blacks, `.landing-colors`, and the same orange. Headings (`h1`, `h2`) are
+  Archivo, everything else Geist. Posters grow when pointed at, rows slide in, and a
+  poster grows into its details window (`use-poster-flight.ts`); "reduce motion" stops
+  all of it.
 - **Icons are `lucide-react`** — the same set the Figma design uses, so the two match
   exactly. Don't introduce a second icon library.
 - **Streaming services are a preference, not a connection.** Users tick what they

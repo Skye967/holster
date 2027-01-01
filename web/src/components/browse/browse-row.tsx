@@ -78,7 +78,12 @@ export function BrowseRow({
   const heading = data?.heading ?? row.heading
 
   return (
-    <CardRow heading={heading} sectionRef={sectionRef} loading={!data}>
+    <CardRow
+      heading={heading}
+      sectionRef={sectionRef}
+      loading={!data}
+      slideIn={!eager}
+    >
       {data && (
         <>
           {data.cards.map((card) => (

@@ -145,12 +145,14 @@ function refresh(): Promise<void> {
   return inflight
 }
 
-// What the landing page shows, saved for a day and shared by every visitor.
+// What the landing page shows, saved for a day and shared by every visitor;
+// the sign-in and sign-up pages' poster wall ((auth)/layout.tsx) reads the
+// same.
 // After the day the saved data is returned at once while one refresh runs on
 // past the response, which the self-hosted Node server allows. With nothing
 // saved it waits on the fetch. Never rejects: with nothing saved and the fetch
 // failed, or within RETRY_AFTER_MS of a failure, it is NO_LANDING_DATA, and
-// the page shows without posters.
+// the pages show without posters.
 export async function getLandingData(): Promise<LandingData> {
   const fresh = saved !== null && Date.now() - saved.at < DAY_MS
   if (!fresh && Date.now() - failedAt >= RETRY_AFTER_MS) {

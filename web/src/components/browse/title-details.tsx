@@ -66,7 +66,11 @@ export function TitleDetails({
 
   const key = verdictKey(card.tmdb_id, card.media_type)
   return (
-    <BrowseDialogLayout title={card.title} bodyRef={bodyRef}>
+    <BrowseDialogLayout
+      title={card.title}
+      tint={card.poster_url}
+      bodyRef={bodyRef}
+    >
       {pick ? (
         <TitleWindow
           pick={pick}

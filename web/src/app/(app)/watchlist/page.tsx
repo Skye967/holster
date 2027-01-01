@@ -10,7 +10,7 @@ export default async function WatchlistPage() {
 
   return (
     <div className="p-6">
-      <h1 className="text-lg font-semibold tracking-tight">Watchlist</h1>
+      <h1>Watchlist</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         Titles you&apos;ve saved, and where to watch them right now.
       </p>

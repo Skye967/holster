@@ -1,3 +1,5 @@
+import Image from "next/image"
+
 import { Button } from "@/components/ui/button"
 import {
   DialogClose,
@@ -7,6 +9,10 @@ import {
 } from "@/components/ui/dialog"
 import { DrawerContent } from "@/components/ui/drawer"
 import { cn } from "@/lib/utils"
+
+// A window's title, shared with all-results-dialog.tsx's own header.
+export const WINDOW_TITLE_CLASS =
+  "line-clamp-2 text-2xl leading-tight sm:text-[28px]"
 
 // The popup "See all" and "View all results" share, full-screen below sm.
 // className must give a height from sm up: a fixed one, not a max, so the
@@ -75,13 +81,20 @@ export function TitleWindowContent({
 // base-ui focuses the popup itself. The details window is a Drawer, which
 // focuses its popup on every input, so its first Tab reaches the window's
 // first button.
+//
+// tint, a title's poster, colors the header: a blurred copy of it, asked for
+// at TitleWindowFrame's size so it is the same file. Only the header, and at
+// 35%: over a white poster the white title keeps about 5.4:1, where the gray
+// text in the body would fall below 4.5:1.
 export function BrowseDialogLayout({
   title,
+  tint,
   bodyRef,
   footer,
   children,
 }: {
   title: string
+  tint?: string | null
   // Lets the caller scroll the body, and move focus to it before a focused
   // button inside it unmounts, which could otherwise drop focus to the page.
   bodyRef: React.Ref<HTMLDivElement>
@@ -90,8 +103,18 @@ export function BrowseDialogLayout({
 }) {
   return (
     <>
-      <DialogHeader className="border-b p-4">
-        <DialogTitle className="line-clamp-2 leading-snug">{title}</DialogTitle>
+      <DialogHeader className="relative isolate overflow-hidden border-b p-4">
+        {tint && (
+          <Image
+            src={tint}
+            alt=""
+            aria-hidden
+            width={256}
+            height={384}
+            className="absolute inset-0 -z-10 size-full scale-120 object-cover opacity-35 blur-[44px] saturate-140"
+          />
+        )}
+        <DialogTitle className={WINDOW_TITLE_CLASS}>{title}</DialogTitle>
       </DialogHeader>
       <div
         ref={bodyRef}

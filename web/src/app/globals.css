@@ -9,7 +9,7 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
+  --font-heading: var(--font-archivo);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -18,11 +18,6 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -35,6 +30,7 @@
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-popover-foreground: var(--popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
@@ -52,49 +48,53 @@
   /* The app's sticky top bar, (app)/layout.tsx. Chat's height and the scroll
      padding below are worked out from it. */
   --app-bar-height: 3.5rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* Always dark, with no light version. app/layout.tsx's ClerkProvider
+     appearance repeats these as hex literals, since Clerk builds its own
+     shades from them. Text on orange is the near-black primary-foreground:
+     white fails contrast on this orange. */
+  --background: #0c0807;
+  --foreground: #fafafa;
+  --card: #1a1210;
+  --card-foreground: #fafafa;
+  --popover: #1a1210;
+  --popover-foreground: #fafafa;
+  --primary: #ff6a2b;
+  --primary-foreground: #160903;
+  --primary-hover: #ff8550;
+  --secondary: #2a1f1b;
+  --secondary-foreground: #fafafa;
+  --muted: #2a1f1b;
+  --muted-foreground: #b5a69f;
+  --accent: #2a1f1b;
+  --accent-foreground: #fafafa;
+  --destructive: #ff5c7a;
+  --border: #ffb08a24;
+  --input: #ffffff38;
+  /* Near-white, not orange: rings are drawn at half strength (ring-ring/50),
+     and a half-strength orange is too faint on the page and vanishes on an
+     orange button. */
+  --ring: #fafafa;
+  --sidebar: #0c0807;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #ff6a2b;
+  --sidebar-primary-foreground: #160903;
+  --sidebar-accent: rgb(255 255 255 / 8%);
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #ffb08a24;
+  --sidebar-ring: #fafafa;
 }
 
-.dark {
+/* The landing page keeps the neutral blacks it was designed in, where the
+   app's are warm; it shares the app's orange, --primary. Set on its root in
+   landing.tsx, under the app's values on <html>, so these win inside it. */
+.landing-colors {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -105,28 +105,17 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
-/* The landing page's accent, and nowhere else in the app.
-   opengraph-image.tsx repeats it as a hex literal. Text on it is the dark
-   foreground: white fails contrast on this orange. */
+/* A save's bookmark, through title-window.tsx's useSavePop. */
+@keyframes bookmark-pop {
+  40% {
+    transform: scale(1.5) rotate(-8deg);
+  }
+}
+
 @theme {
-  --color-landing: #ff6a2b;
-  --color-landing-foreground: #160903;
-  --color-landing-hover: #ff8550;
+  --animate-bookmark-pop: bookmark-pop 320ms ease-out;
 }
 
 /* The landing page's poster wall drifts as the page scrolls, each column by
@@ -155,13 +144,44 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Soft orange light at the top of every page, still as the page scrolls.
+     The orange is --primary's at 28%; the landing page's own background
+     covers it. */
   body {
     @apply bg-background text-foreground;
+    background-image: radial-gradient(
+      900px 480px at 62% -140px,
+      #ff6a2b47,
+      transparent 70%
+    );
+    background-attachment: fixed;
+  }
+  h1,
+  h2 {
+    @apply font-heading font-extrabold tracking-tight font-stretch-expanded;
+  }
+  /* A page's title. The landing page sizes its own, with utilities. */
+  h1 {
+    @apply text-3xl leading-tight sm:text-[34px];
   }
   /* Keeps whatever Tab or a page change scrolls to clear of the app's sticky
      bar, plus room for a focus ring. */
   html {
     @apply font-sans;
     scroll-padding-top: calc(var(--app-bar-height) + 0.5rem);
+  }
+}
+
+/* "Reduce motion" stops every transition and animation, those from shadcn's
+   tw-animate-css included. 1ms rather than none, so code waiting for an
+   animation's or a transition's end still hears it finish. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
   }
 }

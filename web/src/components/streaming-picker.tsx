@@ -7,6 +7,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 
+import { ErrorMessage } from "@/components/error-message"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -493,12 +494,9 @@ export function StreamingPicker({
                     {p.provider_name}
                   </span>
                   {errors[p.provider_id] ? (
-                    <span
-                      role="alert"
-                      className="block text-xs text-destructive"
-                    >
+                    <ErrorMessage role="alert" className="text-xs">
                       {errors[p.provider_id]}
-                    </span>
+                    </ErrorMessage>
                   ) : null}
                 </div>
                 <Switch

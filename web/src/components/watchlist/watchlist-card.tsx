@@ -15,8 +15,10 @@ import {
   POSTER_LOGO_ROW_CLASS,
   PosterWhereToWatch,
 } from "@/components/chat/where-to-watch"
+import { ErrorMessage } from "@/components/error-message"
 import { Button } from "@/components/ui/button"
 import { Drawer } from "@/components/ui/drawer"
+import { usePosterFlight } from "@/hooks/use-poster-flight"
 import type { AgentPick } from "@/lib/chat-socket"
 import { verdictKey, type Verdict } from "@/lib/verdicts"
 
@@ -102,6 +104,7 @@ export const WatchlistCard = memo(function WatchlistCard({
   const mounted = useRef(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
+  const { posterRef, onOpenChange: flyPoster } = usePosterFlight(popupRef)
 
   const drop = () => onDrop(pick.tmdb_id, pick.media_type)
   const leave = () => {
@@ -145,6 +148,7 @@ export const WatchlistCard = memo(function WatchlistCard({
         }
         if (next && error)
           onClearStatus(verdictKey(pick.tmdb_id, pick.media_type))
+        flyPoster(next)
         setOpen(next)
       }}
       onOpenChangeComplete={(next) => {
@@ -156,11 +160,15 @@ export const WatchlistCard = memo(function WatchlistCard({
         leave()
       }}
     >
-      <PosterCardTrigger title={pick} eager={eager}>
+      <PosterCardTrigger title={pick} eager={eager} posterRef={posterRef}>
         <PosterWhereToWatch pick={pick} />
       </PosterCardTrigger>
       <TitleWindowContent ref={popupRef}>
-        <BrowseDialogLayout title={pick.title} bodyRef={bodyRef}>
+        <BrowseDialogLayout
+          title={pick.title}
+          tint={pick.poster_url}
+          bodyRef={bodyRef}
+        >
           <TitleWindow
             pick={pick}
             verdict="want_to_watch"
@@ -233,7 +241,11 @@ export const UnavailableCard = memo(function UnavailableCard({
         >
           Remove
         </Button>
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && (
+          <ErrorMessage className="justify-center text-xs">
+            {error}
+          </ErrorMessage>
+        )}
       </div>
     </div>
   )

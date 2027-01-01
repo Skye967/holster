@@ -16,6 +16,7 @@ import { usePathname, useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { LoadError } from "@/components/browse/load-error"
+import { ErrorMessage } from "@/components/error-message"
 import { UserMenu } from "@/components/user-menu"
 import {
   Sidebar,
@@ -201,9 +202,9 @@ function ConversationsGroup({ guest }: { guest: boolean }) {
                   <Trash2 />
                 </SidebarMenuAction>
                 {deleteStatus[c.id]?.error && (
-                  <p className="px-2 pt-1 text-xs text-destructive">
+                  <ErrorMessage className="px-2 pt-1 text-xs">
                     {deleteStatus[c.id]?.error}
-                  </p>
+                  </ErrorMessage>
                 )}
               </SidebarMenuItem>
             ))}
@@ -255,11 +256,11 @@ export function AppSidebar({ guest }: { guest: boolean }) {
 
   return (
     <Sidebar>
-      <SidebarHeader className="px-3 py-3">
+      <SidebarHeader className="px-3 py-1.5">
         <Link
           href="/browse"
           onNavigate={closeSidebar}
-          className="text-base font-semibold tracking-tight"
+          className="flex min-h-11 w-fit items-center px-2 font-heading text-[23px] font-extrabold tracking-tight font-stretch-expanded"
         >
           Holster
         </Link>

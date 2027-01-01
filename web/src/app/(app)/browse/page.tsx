@@ -18,7 +18,7 @@ export default async function BrowsePage() {
 
   return (
     <div className="p-6">
-      <h1 className="text-lg font-semibold tracking-tight">Browse</h1>
+      <h1>Browse</h1>
       <p className="mt-1 text-sm text-muted-foreground">
         Movies and shows on your streaming services.
       </p>

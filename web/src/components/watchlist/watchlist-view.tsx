@@ -312,11 +312,13 @@ function WatchlistList() {
               <div
                 role="group"
                 aria-label="Movies or shows"
+                // No glow under the side that's on: it would spill past the
+                // switch's border.
                 className="mb-6 inline-flex gap-1 rounded-lg border p-1"
               >
                 <Button
                   variant={split.shown === "movie" ? "default" : "ghost"}
-                  className="h-11 sm:h-8"
+                  className="h-11 shadow-none sm:h-8"
                   aria-pressed={split.shown === "movie"}
                   onClick={() => setSide("movie")}
                 >
@@ -324,7 +326,7 @@ function WatchlistList() {
                 </Button>
                 <Button
                   variant={split.shown === "tv" ? "default" : "ghost"}
-                  className="h-11 sm:h-8"
+                  className="h-11 shadow-none sm:h-8"
                   aria-pressed={split.shown === "tv"}
                   onClick={() => setSide("tv")}
                 >
@@ -426,6 +428,7 @@ function GenreRow({
       {!empty && (
         <CardRow
           heading={row.heading}
+          slideIn={!eager}
           aside={
             row.seeAll && (
               <DialogTrigger

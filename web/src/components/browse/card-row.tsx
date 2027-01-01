@@ -10,15 +10,16 @@ import { cn } from "@/lib/utils"
 // Shared by the cards and their placeholders, so one replaces the other in
 // place. The negative margin and equal padding run the row to the page's
 // edges (the p-6 of browse/page.tsx and watchlist/page.tsx); scroll-px-6 keeps
-// snapping inside them. The same trick up and down leaves room for a card's
-// focus ring, which the scrolling list would otherwise cut off.
-const TRACK_CLASS = "-mx-6 -my-1 flex gap-3 px-6 py-1"
-const ITEM_CLASS = "w-35 shrink-0"
+// snapping inside them. The same trick up and down leaves room for a poster
+// pointed at, which grows and gets an outline (poster-card.tsx), and which
+// the scrolling list would otherwise cut off.
+const TRACK_CLASS = "-mx-6 -my-3 flex gap-3 px-6 py-3 sm:gap-4"
+const ITEM_CLASS = "w-37.5 shrink-0 sm:w-45"
 
 // The poster grid of the watchlist and of a See-all window. Three columns on a
-// phone; from sm, as many as fit at a row card's width (ITEM_CLASS's w-35).
+// phone; from sm, as many as fit at a row card's width (ITEM_CLASS's sm:w-45).
 export const POSTER_GRID_CLASS =
-  "grid grid-cols-3 gap-3 sm:grid-cols-[repeat(auto-fill,8.75rem)] sm:justify-between"
+  "grid grid-cols-3 gap-3 sm:grid-cols-[repeat(auto-fill,11.25rem)] sm:justify-between"
 
 export function RowPlaceholder() {
   return (
@@ -40,17 +41,25 @@ export function RowItem({ children }: { children: React.ReactNode }) {
 // A heading over a row of cards that scrolls sideways, with arrows for a
 // mouse when the cards don't fit. children are RowItems; loading shows placeholders in their place.
 // aside sits at the heading's end.
+//
+// With slideIn, the cards slide in from the right the first time the row
+// comes into view, and never again while it is mounted. The heading is there
+// from the start. (app)/layout.tsx clips the page sideways, so cards waiting
+// to slide in don't make it scroll; the translate leaves the track's
+// scrollWidth, and so the arrows, as they are.
 export function CardRow({
   heading,
   aside,
   sectionRef,
   loading = false,
+  slideIn = false,
   children,
 }: {
   heading: string
   aside?: React.ReactNode
   sectionRef?: React.Ref<HTMLElement>
   loading?: boolean
+  slideIn?: boolean
   children?: React.ReactNode
 }) {
   // Whether a mouse is over the row, which shows the arrows. Not CSS hover: a
@@ -87,6 +96,19 @@ export function CardRow({
     }
   }, [loading])
 
+  // The track exists only once the row has loaded, so a row reached while
+  // loading slides in when its cards arrive.
+  const [revealed, setRevealed] = useState(!slideIn)
+  useEffect(() => {
+    const track = trackRef.current
+    if (!track || revealed) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) setRevealed(true)
+    })
+    observer.observe(track)
+    return () => observer.disconnect()
+  }, [loading, revealed])
+
   // Less than a full width, so some cards stay in view to keep your place.
   const scroll = (direction: 1 | -1) => {
     const track = trackRef.current
@@ -105,7 +127,7 @@ export function CardRow({
       onPointerLeave={() => setMouseOver(false)}
     >
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 id={headingId} className="text-base font-semibold">
+        <h2 id={headingId} className="text-xl text-primary">
           {heading}
         </h2>
         {aside}
@@ -121,7 +143,11 @@ export function CardRow({
             ref={trackRef}
             role="list"
             aria-labelledby={headingId}
-            className={`${TRACK_CLASS} no-scrollbar snap-x scroll-px-6 overflow-x-auto motion-safe:scroll-smooth`}
+            className={cn(
+              TRACK_CLASS,
+              "no-scrollbar snap-x scroll-px-6 overflow-x-auto motion-safe:scroll-smooth motion-safe:transition-[translate,opacity] motion-safe:duration-350 motion-safe:ease-out",
+              !revealed && "motion-safe:translate-x-12 motion-safe:opacity-0",
+            )}
           >
             {children}
           </ul>

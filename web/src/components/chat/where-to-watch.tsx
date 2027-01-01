@@ -209,16 +209,11 @@ function OpenServices({
   providers: AgentProvider[]
 }) {
   const links = serviceLinks(providers)
-  const text = "text-sm text-muted-foreground"
-  if (links.length === 0) return <p className={text}>{plainLabel}</p>
+  if (links.length === 0)
+    return <p className="text-sm text-muted-foreground">{plainLabel}</p>
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        className={cn(
-          text,
-          "-my-3 flex w-fit items-center gap-1 rounded-md py-3 underline underline-offset-4 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:text-foreground sm:-my-1 sm:py-1",
-        )}
-      >
+      <DropdownMenuTrigger className="-my-3 flex w-fit items-center gap-1 rounded-md py-3 text-sm font-medium text-primary underline underline-offset-4 outline-none hover:text-primary-hover focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:text-primary-hover sm:-my-1 sm:py-1">
         {label}
         <ArrowUpRight className="size-3.5" aria-hidden />
       </DropdownMenuTrigger>
@@ -252,7 +247,7 @@ export function WindowWhereToWatch({ pick }: { pick: AgentPick }) {
       return <p className={text}>{NONE_TEXT}</p>
     case "rent":
       return (
-        <div className="space-y-2">
+        <div className="flex flex-col gap-3">
           <OpenServices
             label="Rent or buy"
             plainLabel="Rent or buy"
@@ -263,7 +258,7 @@ export function WindowWhereToWatch({ pick }: { pick: AgentPick }) {
       )
     case "streaming":
       return (
-        <div className="space-y-2">
+        <div className="flex flex-col gap-3">
           <OpenServices
             label="Open in your services"
             plainLabel="On your services"

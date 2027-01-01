@@ -127,7 +127,7 @@ function BrowseRows({
       <div className="space-y-6">
         {Array.from({ length: 3 }).map((_, i) => (
           <div key={i}>
-            <Skeleton className="mb-3 h-6 w-48" />
+            <Skeleton className="mb-3 h-7 w-48" />
             <RowPlaceholder />
           </div>
         ))}

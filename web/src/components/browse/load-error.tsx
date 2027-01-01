@@ -1,3 +1,4 @@
+import { ErrorMessage } from "@/components/error-message"
 import { Button } from "@/components/ui/button"
 
 // onRetry should move focus somewhere that stays first: pressing the button
@@ -11,9 +12,9 @@ export function LoadError({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <p role="alert" className="text-sm text-destructive">
+      <ErrorMessage role="alert" className="text-sm">
         {text}
-      </p>
+      </ErrorMessage>
       <Button
         variant="outline"
         size="sm"

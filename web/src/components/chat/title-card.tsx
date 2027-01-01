@@ -13,8 +13,14 @@ import {
   BrowseDialogLayout,
   TitleWindowContent,
 } from "@/components/browse/browse-dialog"
-import { TitleFacts, TitleWindow } from "@/components/chat/title-window"
+import { markLoaded, POSTER_FADE_CLASS } from "@/components/browse/poster-card"
+import {
+  TitleFacts,
+  TitleWindow,
+  useSavePop,
+} from "@/components/chat/title-window"
 import { CardWhereToWatch } from "@/components/chat/where-to-watch"
+import { ErrorMessage } from "@/components/error-message"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -33,8 +39,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Drawer, DrawerTrigger } from "@/components/ui/drawer"
+import { usePosterFlight } from "@/hooks/use-poster-flight"
 import type { RowStatus } from "@/hooks/use-row-status"
 import type { AgentPick } from "@/lib/chat-socket"
+import { cn } from "@/lib/utils"
 import {
   JUDGMENTS,
   toggleSave,
@@ -115,9 +123,13 @@ export function TitleCard(props: TitleCardProps) {
   const { saved, judgment, locked } = verdictState(verdict, pending)
   const [overviewRef, clamped] = useClamped(pick.overview)
   const windowBodyRef = useRef<HTMLDivElement>(null)
+  const popupRef = useRef<HTMLDivElement>(null)
+  // The poster grows into the window whichever trigger opened it.
+  const { posterRef, onOpenChange: flyPoster } = usePosterFlight(popupRef)
+  const { pop, popProps } = useSavePop(saved)
 
   return (
-    <Drawer>
+    <Drawer onOpenChange={flyPoster}>
       {/* pt-0 restated: Card drops its top padding only for a poster that is
           its first child, and this one sits inside a trigger. */}
       <Card className="w-64 shrink-0 snap-start pt-0">
@@ -126,17 +138,22 @@ export function TitleCard(props: TitleCardProps) {
           aria-label={pick.title}
           className="block cursor-pointer"
         >
-          {pick.poster_url ? (
-            <Image
-              src={pick.poster_url}
-              alt=""
-              width={256}
-              height={384}
-              className="aspect-2/3 w-full object-cover"
-            />
-          ) : (
-            <span className="block aspect-2/3 w-full bg-muted" />
-          )}
+          <span
+            ref={posterRef}
+            className="block aspect-2/3 w-full rounded-t-xl bg-muted transition-[filter] duration-180 hover:brightness-112 data-poster-flight:bg-transparent data-poster-flight:*:invisible"
+          >
+            {pick.poster_url && (
+              <Image
+                src={pick.poster_url}
+                alt=""
+                width={256}
+                height={384}
+                onLoad={markLoaded}
+                onError={markLoaded}
+                className={cn("size-full object-cover", POSTER_FADE_CLASS)}
+              />
+            )}
+          </span>
         </DrawerTrigger>
         <CardHeader>
           <CardTitle className="min-w-0">
@@ -154,17 +171,24 @@ export function TitleCard(props: TitleCardProps) {
               dropdown trigger below, this stays disabled while locked: there
               is no "clear from the bookmark" path, only the dropdown's own
               clear item and the details window's "Clear rating". */}
+            {/* shadow-none on this and the rating button: the card's edge
+                would cut the default variant's glow off. */}
             <Button
-              variant="ghost"
+              variant={saved ? "default" : "ghost"}
               size="icon-sm"
+              className="shadow-none"
               disabled={locked}
               aria-label={saved ? "Remove from watchlist" : "Save to watchlist"}
-              onClick={() =>
+              onClick={() => {
+                if (!saved) pop()
                 toggleSave(pick, verdict, onSetVerdict, onClearVerdict)
-              }
+              }}
             >
               {saved ? (
-                <BookmarkCheck className="size-4" />
+                <BookmarkCheck
+                  {...popProps}
+                  className={cn("size-4", popProps.className)}
+                />
               ) : (
                 <Bookmark className="size-4" />
               )}
@@ -179,8 +203,9 @@ export function TitleCard(props: TitleCardProps) {
               <DropdownMenuTrigger
                 render={
                   <Button
-                    variant="ghost"
+                    variant={judgment ? "default" : "ghost"}
                     size="icon-sm"
+                    className="shadow-none"
                     disabled={pending}
                     aria-label={
                       judgment ? `Rated: ${judgment.label}` : "Rate this title"
@@ -274,14 +299,18 @@ export function TitleCard(props: TitleCardProps) {
               )}
             </div>
           )}
-          {error && <p className="text-xs text-destructive">{error}</p>}
+          {error && <ErrorMessage className="text-xs">{error}</ErrorMessage>}
           <div className="mt-auto pt-1">
             <CardWhereToWatch pick={pick} />
           </div>
         </CardContent>
       </Card>
-      <TitleWindowContent>
-        <BrowseDialogLayout title={pick.title} bodyRef={windowBodyRef}>
+      <TitleWindowContent ref={popupRef}>
+        <BrowseDialogLayout
+          title={pick.title}
+          tint={pick.poster_url}
+          bodyRef={windowBodyRef}
+        >
           <TitleWindow {...props} bodyRef={windowBodyRef} />
         </BrowseDialogLayout>
       </TitleWindowContent>

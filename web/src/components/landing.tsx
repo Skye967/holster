@@ -1,7 +1,6 @@
 "use client"
 
 import { User } from "lucide-react"
-import { Archivo } from "next/font/google"
 import Image from "next/image"
 import Link from "next/link"
 import { Suspense, use, useState } from "react"
@@ -23,19 +22,12 @@ import type { RowCard } from "@/lib/rows"
 import { cn } from "@/lib/utils"
 import { JUDGMENTS, verdictKey } from "@/lib/verdicts"
 
-// The headings' face, on this page only.
-const archivo = Archivo({
-  subsets: ["latin"],
-  axes: ["wdth"],
-  variable: "--font-archivo",
-})
-
 // The size goes first: tailwind-merge drops a leading-* that comes before a
 // text-* size.
 function display(size: string, ...rest: string[]) {
   return cn(
     size,
-    "font-(family-name:--font-archivo) leading-[1.04] font-extrabold font-stretch-expanded tracking-tight text-balance",
+    "font-heading leading-[1.04] font-extrabold font-stretch-expanded tracking-tight text-balance",
     ...rest,
   )
 }
@@ -94,7 +86,7 @@ function CallToAction({ picks }: { picks: number[] }) {
         render={<Link href={onboardingHref(picks)} />}
         nativeButton={false}
         size="lg"
-        className="h-13 w-full bg-landing px-6 text-base font-semibold text-landing-foreground hover:bg-landing-hover sm:w-auto"
+        className="h-13 w-full bg-primary px-6 text-base font-semibold text-primary-foreground shadow-none hover:bg-primary-hover sm:w-auto"
       >
         Continue as guest
       </Button>
@@ -152,7 +144,7 @@ function ServiceSwitches({
                 "size-11 cursor-pointer rounded-xl outline-2 outline-offset-2 transition-opacity motion-reduce:transition-none sm:size-14 sm:rounded-[14px]",
                 FOCUS,
                 on
-                  ? "outline-landing"
+                  ? "outline-primary"
                   : "ring-1 ring-white/30 outline-transparent",
                 picks.length > 0 && !on && "opacity-45",
               )}
@@ -176,8 +168,9 @@ function ServiceSwitches({
 // alone, and the answers below name titles and their services. Below lg it
 // sits under the switches and its 400px box shows fewer rows, so the rows it
 // can't show are left out (a hidden lazy image isn't fetched), and every column
-// drifts down, away from the switches.
-function PosterWall({
+// drifts down, away from the switches. Also beside the sign-in and sign-up
+// forms, (auth)/layout.tsx, which clips it.
+export function PosterWall({
   data,
   picks,
 }: {
@@ -288,7 +281,7 @@ function AskQuestions({
             "min-h-16 cursor-pointer border-t py-3.5 text-left text-xl leading-snug font-medium hover:text-foreground",
             FOCUS,
             asked === i
-              ? "border-landing text-foreground"
+              ? "border-primary text-foreground"
               : "text-muted-foreground",
           )}
         >
@@ -416,7 +409,7 @@ function SaveDemo({ data }: { data: Promise<LandingData> }) {
                   className={cn(
                     "flex items-center gap-2 rounded-full border px-3.5 py-2 text-[15px]",
                     value === "liked"
-                      ? "border-landing bg-landing font-medium text-landing-foreground"
+                      ? "border-primary bg-primary font-medium text-primary-foreground"
                       : "border-white/30",
                   )}
                 >
@@ -432,9 +425,8 @@ function SaveDemo({ data }: { data: Promise<LandingData> }) {
   )
 }
 
-// Dark on purpose, through globals.css's .dark colors, with scheme-dark so the
-// browser's own parts inside it match. The page around it, and the app, stay
-// light: overscroll shows the light body. Everything that needs a poster
+// In the neutral blacks of globals.css's .landing-colors, where the app's are
+// warm, and the app's orange, --primary. Everything that needs a poster
 // waits on `data` in its own boundary and renders nothing without posters, so
 // the words and buttons never wait on the gateway.
 export function Landing({ data }: { data: Promise<LandingData> }) {
@@ -446,12 +438,7 @@ export function Landing({ data }: { data: Promise<LandingData> }) {
     )
 
   return (
-    <div
-      className={cn(
-        archivo.variable,
-        "dark relative flex flex-1 flex-col bg-background text-[17px] leading-relaxed text-foreground scheme-dark",
-      )}
-    >
+    <div className="landing-colors relative flex flex-1 flex-col bg-background text-[17px] leading-relaxed text-foreground">
       {/* Over the hero rather than above it, so the poster wall can run up to
           the top of the page, and outside <main>. */}
       <header
@@ -464,7 +451,7 @@ export function Landing({ data }: { data: Promise<LandingData> }) {
         <Button
           render={<Link href="/sign-in" />}
           nativeButton={false}
-          className="h-11 gap-2 border-white/28 bg-white/14 px-4.5 text-base font-semibold text-foreground hover:bg-white hover:text-background focus-visible:ring-white"
+          className="h-11 gap-2 border-white/28 bg-white/14 px-4.5 text-base font-semibold text-foreground shadow-none hover:bg-white hover:text-background focus-visible:ring-white"
         >
           <User className="size-5" aria-hidden="true" />
           Log in
@@ -537,7 +524,7 @@ export function Landing({ data }: { data: Promise<LandingData> }) {
           </div>
         </section>
 
-        <section className="bg-landing text-landing-foreground">
+        <section className="bg-primary text-primary-foreground">
           <div className={cn(WIDTH, SECTION)}>
             <h2 className={H2}>Or just browse.</h2>
             <p className="mt-4.5 max-w-[34em]">
