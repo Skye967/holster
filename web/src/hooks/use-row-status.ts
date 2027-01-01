@@ -6,7 +6,7 @@ export interface RowStatus {
 }
 
 // The per-row {pending, error?} status map shared by app-sidebar.tsx's delete,
-// watchlist-view.tsx's remove/judge and use-verdicts.ts's verdict write.
+// use-watchlist-writes.ts's remove/judge and use-verdicts.ts's verdict write.
 export function useRowStatus() {
   const [status, setStatus] = useState<Record<string, RowStatus>>({})
 

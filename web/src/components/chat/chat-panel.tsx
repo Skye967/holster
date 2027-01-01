@@ -295,7 +295,7 @@ export function ChatPanel({ conversationId }: { conversationId: string }) {
   const lastTopRef = useRef(0)
   const newestTurnRef = useRef<HTMLDivElement>(null)
 
-  const verdictProps = useVerdicts(guest)
+  const { verdictProps } = useVerdicts(guest)
 
   // Rehydrates conversationId's last exchanges on mount, so a page reload
   // keeps the conversation. A switch to a different

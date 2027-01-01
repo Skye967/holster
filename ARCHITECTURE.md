@@ -259,7 +259,7 @@ title shows as one that could not be loaded and an unreadable streaming part as
 titles wait in one queue for every caller, sent at `WATCHLIST_CALLS_PER_SECOND` (about
 25 a second). Every list's first new title goes before any list's second, so a short
 list is not held behind a long one, even when it shares a title the long one is still
-waiting on. Chat and Browse's other calls do not wait in it, and neither does Browse's
+waiting on. Chat and Browse's own rows do not wait in it, and neither does Browse's
 request for one title when a card's details window opens; a chat card's window makes no
 request. A chat pick, and each title on a page of "View all results", makes the same one
 call, outside the cache and the queue. Queued fetches run on after the gateway gives up
@@ -316,6 +316,15 @@ right side from the start. A side loads when it is first opened and then stays m
 hidden while another shows, so going back to it doesn't load again what it already has. A
 row on two sides is asked for once. Saves and ratings are held above the sides, since a
 title can be on more than one.
+
+**Your watchlist on Browse.** An account's Browse opens with a row of its saved titles
+that are on its services, if any are, above the sides (`watchlist-row.tsx`). It is not
+one of the agent's rows: the browser asks for the watchlist page's `GET /api/watchlist`
+once a visit, and `browseWatchlist` in `web/src/lib/watchlist.ts` picks the open side's
+from it, so switching sides asks for nothing. The stored verdicts, a much faster read,
+say whether to hold the row's place while the list loads. A title removed or rated in any
+row leaves this one without a reload; one newly saved joins it on the next visit. A guest
+has no such row.
 
 ## Where taste comes from
 
@@ -394,8 +403,8 @@ the rule it depends on and then cites this section, never the citation alone.
   reach the film database right now — give it a minute and try again"*, *"I'm having
   trouble thinking"*, *"Couldn't save that — try again"*.
 - **Optimistic UI needs a rollback path.** Bookmarks and ratings in the chat
-  and on the browse page show success before the server confirms. If a save fails and
-  nothing reverts, the interface is lying.
+  and on the browse page show success before the server confirms, except on a watchlist
+  card, which waits. If a save fails and nothing reverts, the interface is lying.
 - **A dropped stream keeps what arrived**, marks it incomplete, and offers a retry. It
   never stops mid-sentence looking finished.
 - **A turn always ends in a terminal frame.** Whatever happens to a chat turn —
@@ -405,7 +414,9 @@ the rule it depends on and then cites this section, never the citation alone.
   the picker working while TMDB is down. The chat is the exception: it cannot degrade,
   so if the model is unreachable, say so. The browse page degrades row by row: a row
   past `ROW_TTL` is fetched again, not served stale, and one that can't load is left off
-  while the others show; only a side with no rows left says which it was.
+  while the others show; only a side with no rows left says which it was. The watchlist
+  row is the exception: it says when it can't load, since a missing one could look like
+  the saved titles are gone.
 
 ## Security properties
 

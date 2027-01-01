@@ -15,6 +15,7 @@ import {
 import { BrowseRow } from "@/components/browse/browse-row"
 import { RowPlaceholder } from "@/components/browse/card-row"
 import { LoadError } from "@/components/browse/load-error"
+import { WatchlistRow } from "@/components/browse/watchlist-row"
 import type { VerdictProps } from "@/components/chat/title-card"
 import { SideSwitch } from "@/components/side-switch"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -101,7 +102,10 @@ export function BrowseView({
 
   // Here rather than in each side, so a title saved on one is saved on all.
   const [retries, setRetries] = useState(0)
-  const verdictProps = useVerdicts(providers !== null, retries)
+  const { verdictProps, stored, changes, recordVerdict } = useVerdicts(
+    providers !== null,
+    retries,
+  )
   const countRetry = useCallback(() => setRetries((n) => n + 1), [])
 
   // A row's cards are the same on every side it is on, and one side can spend
@@ -138,6 +142,17 @@ export function BrowseView({
           onChange={select}
         />
       </div>
+      {/* Above the sides rather than in them: a side with no rows shows a
+          message in place of all of its own. */}
+      {providers === null && (
+        <WatchlistRow
+          side={side}
+          stored={stored}
+          changes={changes}
+          recordVerdict={recordVerdict}
+          onRetry={countRetry}
+        />
+      )}
       {opened.map((value) => (
         <div key={value} hidden={value !== side}>
           <BrowseSide

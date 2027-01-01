@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test"
 
 import type { AgentPick } from "./chat-socket"
-import { groupByRow, planWatchlist, rowIdsFor, splitByType } from "./watchlist"
+import { verdictKey, type Verdict, type VerdictEntry } from "./verdicts"
+import {
+  browseWatchlist,
+  groupByRow,
+  hasLeftWatchlist,
+  planWatchlist,
+  rowIdsFor,
+  splitByType,
+} from "./watchlist"
 
 let nextId = 1
 
@@ -221,5 +229,108 @@ describe("the layout", () => {
         { id: "drama", heading: "Drama", seeAll: false },
       ],
     })
+  })
+})
+
+describe("Browse's watchlist row", () => {
+  const netflix = { provider_id: 8, provider_name: "Netflix", logo_url: null }
+  const on = (media_type: "movie" | "tv") =>
+    pick(media_type, [18], { available_on: [netflix] })
+  const onNone = (media_type: "movie" | "tv") => pick(media_type)
+  const unknown = (media_type: "movie" | "tv") =>
+    pick(media_type, [18], { available_on: null })
+  const keep = () => false
+  const gone =
+    (...picks: AgentPick[]) =>
+    (key: string) =>
+      picks.some((p) => verdictKey(p.tmdb_id, p.media_type) === key)
+
+  test("holds only titles on the caller's services, newest first", () => {
+    const a = on("tv")
+    const b = on("movie")
+    const items = [onNone("movie"), a, unknown("movie"), unavailable("tv"), b]
+    expect(browseWatchlist(items, "mix", keep)).toEqual([a, b])
+  })
+
+  test("Mix has both types, the other sides their own", () => {
+    const movie = on("movie")
+    const show = on("tv")
+    const items = [movie, show]
+    expect(browseWatchlist(items, "mix", keep)).toEqual(items)
+    expect(browseWatchlist(items, "movies", keep)).toEqual([movie])
+    expect(browseWatchlist(items, "shows", keep)).toEqual([show])
+  })
+
+  test("is empty with nothing saved, or nothing on the services", () => {
+    expect(browseWatchlist([], "mix", keep)).toEqual([])
+    expect(browseWatchlist([on("movie")], "shows", keep)).toEqual([])
+    expect(
+      browseWatchlist([onNone("movie"), unknown("movie")], "mix", keep),
+    ).toEqual([])
+  })
+
+  test("fails when none of the side's titles could be checked", () => {
+    const items = [unknown("movie"), unavailable("movie"), on("tv")]
+    expect(browseWatchlist(items, "movies", keep)).toBe("failed")
+    expect(browseWatchlist(items, "shows", keep)).toEqual([items[2]])
+  })
+
+  test("leaves out titles gone since it loaded", () => {
+    const a = on("movie")
+    const b = on("movie")
+    expect(browseWatchlist([a, b], "mix", gone(a))).toEqual([b])
+    expect(browseWatchlist([a, b], "mix", gone(a, b))).toEqual([])
+  })
+
+  test("removing the only title that could be checked isn't a failure", () => {
+    const a = on("movie")
+    expect(browseWatchlist([a, unknown("movie")], "mix", gone(a))).toEqual([])
+  })
+
+  test("with every unchecked title gone, there is nothing to fail", () => {
+    const a = unknown("movie")
+    expect(browseWatchlist([a], "mix", gone(a))).toEqual([])
+  })
+
+  test("isn't cut, so the row can tell 20 titles from 21", () => {
+    for (const n of [20, 21]) {
+      const items = Array.from({ length: n }, () => on("movie"))
+      expect(browseWatchlist(items, "mix", keep)).toHaveLength(n)
+    }
+  })
+})
+
+describe("whether a title has left Browse's watchlist row", () => {
+  const stored = (verdict: Verdict): VerdictEntry[] => [
+    { tmdb_id: 550, media_type: "movie", verdict },
+  ]
+  const saved = stored("want_to_watch")
+  const left = (
+    change: Verdict | null | undefined,
+    from: VerdictEntry[] | "failed" | null,
+  ) => hasLeftWatchlist("movie:550", change, from)
+
+  test("untouched, it stays", () => {
+    expect(left(undefined, saved)).toBe(false)
+    expect(left(undefined, null)).toBe(false)
+  })
+
+  test("removed or rated, it leaves, whatever was stored", () => {
+    for (const from of [saved, "failed" as const, null]) {
+      expect(left(null, from)).toBe(true)
+      expect(left("liked", from)).toBe(true)
+      expect(left("not_interested", from)).toBe(true)
+    }
+  })
+
+  test("newly saved, it waits for the next visit", () => {
+    expect(left("want_to_watch", [])).toBe(true)
+    expect(left("want_to_watch", stored("liked"))).toBe(true)
+  })
+
+  test("saved again, or with no telling, it stays", () => {
+    expect(left("want_to_watch", saved)).toBe(false)
+    expect(left("want_to_watch", "failed")).toBe(false)
+    expect(left("want_to_watch", null)).toBe(false)
   })
 })

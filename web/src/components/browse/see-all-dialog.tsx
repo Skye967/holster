@@ -2,6 +2,7 @@
 
 import { useAuth } from "@clerk/nextjs"
 import { ArrowRight } from "lucide-react"
+import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import {
@@ -39,6 +40,23 @@ function dedupe(page: RowPage): RowPage {
   return { ...page, cards: [...byKey.values()] }
 }
 
+// The tap target of a "See all" beside a row's heading. Padded and pulled back
+// by the same amount, so it grows without making that heading taller than the
+// others.
+export const SEE_ALL_LINK_CLASS = "-my-2.5 h-11 px-0 sm:-my-1 sm:h-8"
+
+const TILE_CLASS =
+  "flex aspect-2/3 w-full flex-col items-center justify-center gap-2 rounded-lg border text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+
+function TileFace() {
+  return (
+    <>
+      <ArrowRight className="size-5 text-primary" aria-hidden />
+      See all
+    </>
+  )
+}
+
 // The tile at a row's end, as tall as a card's poster. It opens the Dialog
 // around it, or the one given the same handle.
 export function SeeAllTile({
@@ -52,11 +70,25 @@ export function SeeAllTile({
     <DialogTrigger
       handle={handle}
       aria-label={`See all ${heading}`}
-      className="flex aspect-2/3 w-full flex-col items-center justify-center gap-2 rounded-lg border text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+      className={TILE_CLASS}
     >
-      <ArrowRight className="size-5 text-primary" aria-hidden />
-      See all
+      <TileFace />
     </DialogTrigger>
+  )
+}
+
+// The same tile for a row whose "See all" is a page, not a window.
+export function SeeAllLinkTile({
+  heading,
+  href,
+}: {
+  heading: string
+  href: string
+}) {
+  return (
+    <Link href={href} aria-label={`See all ${heading}`} className={TILE_CLASS}>
+      <TileFace />
+    </Link>
   )
 }
 

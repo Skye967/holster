@@ -21,12 +21,17 @@ const ITEM_CLASS = "w-37.5 shrink-0 sm:w-45"
 export const POSTER_GRID_CLASS =
   "grid grid-cols-3 gap-3 sm:grid-cols-[repeat(auto-fill,11.25rem)] sm:justify-between"
 
-export function RowPlaceholder() {
+// card is a placeholder as tall as the cards that will replace it.
+export function RowPlaceholder({
+  card = <PosterCardSkeleton />,
+}: {
+  card?: React.ReactNode
+}) {
   return (
     <div aria-hidden className={`${TRACK_CLASS} overflow-hidden`}>
       {Array.from({ length: 12 }).map((_, i) => (
         <div key={i} className={ITEM_CLASS}>
-          <PosterCardSkeleton />
+          {card}
         </div>
       ))}
     </div>
@@ -39,8 +44,9 @@ export function RowItem({ children }: { children: React.ReactNode }) {
 }
 
 // A heading over a row of cards that scrolls sideways, with arrows for a
-// mouse when the cards don't fit. children are RowItems; loading shows placeholders in their place.
-// aside sits at the heading's end.
+// mouse when the cards don't fit. children are RowItems; placeholder is shown
+// in their place, while they load or when they couldn't. aside sits at the
+// heading's end.
 //
 // With slideIn, the cards slide in from the right the first time the row
 // comes into view, and never again while it is mounted. The heading is there
@@ -51,14 +57,14 @@ export function CardRow({
   heading,
   aside,
   sectionRef,
-  loading = false,
+  placeholder,
   slideIn = false,
   children,
 }: {
   heading: string
   aside?: React.ReactNode
   sectionRef?: React.Ref<HTMLElement>
-  loading?: boolean
+  placeholder?: React.ReactNode
   slideIn?: boolean
   children?: React.ReactNode
 }) {
@@ -74,6 +80,7 @@ export function CardRow({
   const [mouseOver, setMouseOver] = useState(false)
   const trackRef = useRef<HTMLUListElement>(null)
   const headingId = useId()
+  const waiting = Boolean(placeholder)
 
   // Whether the cards are wider than the row, so the arrows have somewhere to
   // go; a row that fits has none, which also keeps them out of the Tab order.
@@ -94,7 +101,7 @@ export function CardRow({
       resize.disconnect()
       cards.disconnect()
     }
-  }, [loading])
+  }, [waiting])
 
   // The track exists only once the row has loaded, so a row reached while
   // loading slides in when its cards arrive.
@@ -107,7 +114,7 @@ export function CardRow({
     })
     observer.observe(track)
     return () => observer.disconnect()
-  }, [loading, revealed])
+  }, [waiting, revealed])
 
   // Less than a full width, so some cards stay in view to keep your place.
   const scroll = (direction: 1 | -1) => {
@@ -132,8 +139,8 @@ export function CardRow({
         </h2>
         {aside}
       </div>
-      {loading ? (
-        <RowPlaceholder />
+      {waiting ? (
+        placeholder
       ) : (
         <div className="relative">
           {/* role="list" is restated because Safari drops a list's semantics

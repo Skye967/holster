@@ -115,13 +115,13 @@ const VERDICT_STALE_TEXT =
   "That title's rating changed since you last saw it — reload and try again"
 
 // A save's failure text when no error above words it better; shared so it
-// can't drift between use-verdicts.ts and watchlist-view.tsx.
+// can't drift between use-verdicts.ts and use-watchlist-writes.ts.
 export const SAVE_FAILED_TEXT = "Couldn't save that — try again"
 
 // Saves verdict for a title. Resolves once the gateway has; throws
 // otherwise, for verdictErrorText to word. use-verdicts.ts and
-// watchlist-view.tsx each keep their own state around it (optimistic there,
-// not here).
+// use-watchlist-writes.ts each keep their own state around it (optimistic in
+// the first, not in the second).
 export function putVerdict(
   tmdbId: number,
   mediaType: "movie" | "tv",

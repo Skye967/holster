@@ -4,18 +4,18 @@ Next.js frontend. TypeScript, Tailwind, shadcn/ui, Clerk for auth.
 
 ## Routes
 
-| Route                       | Purpose                                                                                                                                              |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                         | The landing page when signed out with nothing ticked; otherwise redirects to `/onboarding` or `/browse`                                              |
-| `/sign-in`, `/sign-up`      | Clerk's form beside the landing page's poster wall                                                                                                   |
-| `/chat`, `/chat/[id]`       | One conversation per id; bare `/chat` starts a new one                                                                                               |
-| `/browse`                   | Home: rows of titles on your services, switched between a mix, movies and TV shows. `?side=` opens one; otherwise the one last tapped                |
-| `/services`                 | Tick the streaming services you subscribe to                                                                                                         |
-| `/connections`              | Redirects to `/services`                                                                                                                             |
-| `/onboarding`               | The same picker: "Continue as guest", or an account with nothing ticked or a failed carry-over. `?services=` ticks the landing page's picks, unsaved |
-| `/watchlist`                | Titles you saved: a grid up to 20, then genre rows, split into movies and shows from 15 of each; a sign-in prompt for a guest                        |
-| `/credits`                  | TMDB and JustWatch attribution                                                                                                                       |
-| `/signed-in`, `/signed-out` | Clerk's landings; carry a guest's picks in, clear the cookie                                                                                         |
+| Route                       | Purpose                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                         | The landing page when signed out with nothing ticked; otherwise redirects to `/onboarding` or `/browse`                                                              |
+| `/sign-in`, `/sign-up`      | Clerk's form beside the landing page's poster wall                                                                                                                   |
+| `/chat`, `/chat/[id]`       | One conversation per id; bare `/chat` starts a new one                                                                                                               |
+| `/browse`                   | Home: rows of titles on your services, an account's saved ones first, switched between a mix, movies and TV shows. `?side=` opens one; otherwise the one last tapped |
+| `/services`                 | Tick the streaming services you subscribe to                                                                                                                         |
+| `/connections`              | Redirects to `/services`                                                                                                                                             |
+| `/onboarding`               | The same picker: "Continue as guest", or an account with nothing ticked or a failed carry-over. `?services=` ticks the landing page's picks, unsaved                 |
+| `/watchlist`                | Titles you saved: a grid up to 20, then genre rows, split into movies and shows from 15 of each; a sign-in prompt for a guest                                        |
+| `/credits`                  | TMDB and JustWatch attribution                                                                                                                                       |
+| `/signed-in`, `/signed-out` | Clerk's landings; carry a guest's picks in, clear the cookie                                                                                                         |
 
 ## Notes
 

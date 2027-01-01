@@ -23,8 +23,9 @@ import type { AgentPick } from "@/lib/chat-socket"
 import { verdictKey, type Verdict } from "@/lib/verdicts"
 
 // Where focus goes when a card leaves the page with focus on it: the "See
-// all" window's body inside one, the page's list outside. Both are
-// tabIndex -1, so they take focus without joining the tab order.
+// all" window's body inside one; outside, the watchlist page's list or the
+// wrapper of Browse's row. All are tabIndex -1, so they take focus without
+// joining the tab order.
 export type FallbackFocus = React.RefObject<HTMLElement | null>
 
 // Moves focus to fallback if it is left with nowhere to be: on the page body,
@@ -60,8 +61,9 @@ function focusFallbackIfLost(fallback: FallbackFocus, within?: Element | null) {
 // it sits in closing; this keeps the title from being stuck if one does.
 //
 // The window refuses to close while its write is in flight, so a failure
-// always has an open window to show its error in. No copy of the title (it
-// is in every row that fits) opens while pending, which success never
+// always has an open window to show its error in. No other
+// WatchlistCard of the title (it is in every watchlist row that fits) opens
+// while pending, which success never
 // clears: it lasts until the title is dropped, so a copy tapped while the
 // saved title's window is closing does nothing, rather than open and be
 // torn down with it.
