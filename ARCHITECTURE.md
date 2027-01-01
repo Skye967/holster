@@ -198,7 +198,7 @@ guarantee — for the heaviest users, and for the longest conversations.
 ## Flow: browsing
 
 ```
-web     → gateway   a side for the row list if any, row id, a page for "See all", a guest's ticked services
+web     → gateway   a side for the row list, row id, a page for "See all", a guest's ticked services
 gateway → db        load country and subscriptions (account; not for the row list)
 gateway → agent     a side for the row list, row id + region + services
 agent   → tmdb      discover, unless the row is cached
@@ -281,7 +281,7 @@ The account routes for cards, pages and details read region and services from th
 database and refuse a body that sends services. The guest routes take services from the
 body and use `guestRegion`. The gateway checks a row id's shape; which ids exist is the
 agent's to say. A side is checked in full, since there are three: `mix`, `movies` or
-`shows`, and no side is Mix. `fetchRows` sends no side, so the page shows Mix.
+`shows`, and no side is Mix. `fetchRows` always sends one.
 
 **Two limiters.** `gateway/rows.go`'s rows limiter (`defaultRowRateBurst`, then
 `defaultRowRateLimit`), which the list, cards and pages share, and `gateway/details.go`'s
@@ -307,6 +307,15 @@ same saved data: the web server reaches the gateway on the internal network
 (`GATEWAY_SERVICE_URL`), so its calls have a bucket of their own (under `bun run dev` on
 the host they share localhost's with the browser), and it makes one fetch at a time,
 saved for a day for every visitor, with a pause after a failure.
+
+**The sides.** A switch above the rows picks the mix, movies or TV shows, and each side is
+its own list from `GET /rows?side=`. The link's `?side=` decides which one opens, then the
+`browse_side` cookie, then the mix. Only a tap writes the cookie, so opening someone's link
+doesn't change what is remembered. The web server reads it, so the page is drawn on the
+right side from the start. A side loads when it is first opened and then stays mounted,
+hidden while another shows, so going back to it doesn't load again what it already has. A
+row on two sides is asked for once. Saves and ratings are held above the sides, since a
+title can be on more than one.
 
 ## Where taste comes from
 
@@ -396,7 +405,7 @@ the rule it depends on and then cites this section, never the citation alone.
   the picker working while TMDB is down. The chat is the exception: it cannot degrade,
   so if the model is unreachable, say so. The browse page degrades row by row: a row
   past `ROW_TTL` is fetched again, not served stale, and one that can't load is left off
-  while the others show; only a page with no rows left says which it was.
+  while the others show; only a side with no rows left says which it was.
 
 ## Security properties
 

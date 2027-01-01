@@ -18,13 +18,14 @@ import {
 // The caller's saves and ratings, and the writes that change them, shared by
 // chat and the browse page. guest is the server's own auth() result, passed
 // down. watchlist-view.tsx makes the same writes through putVerdict and deleteVerdict, but not
-// optimistically.
-export function useVerdicts(guest: boolean): VerdictProps {
+// optimistically. A new attempt reads the saved ones again, for a page whose
+// "Try again" follows an outage that may have failed this read too.
+export function useVerdicts(guest: boolean, attempt = 0): VerdictProps {
   const { getToken, isLoaded } = useAuth()
   const router = useRouter()
   const pathname = usePathname()
 
-  // Every verdict the caller has set, hydrated once so a title's saved/judged
+  // Every verdict the caller has set, hydrated on mount so a title's saved/judged
   // state is correct on first render rather than only after it's touched
   // here — e.g. a title rated in an earlier conversation. One GET, not one
   // request per card.
@@ -71,7 +72,7 @@ export function useVerdicts(guest: boolean): VerdictProps {
     return () => {
       cancelled = true
     }
-  }, [isLoaded, getToken, guest])
+  }, [isLoaded, getToken, guest, attempt])
 
   // Shared by setVerdict/clearVerdict: optimistic update, then the write,
   // reverting on failure. Optimistic UI needs a rollback path (ARCHITECTURE.md's
@@ -88,7 +89,8 @@ export function useVerdicts(guest: boolean): VerdictProps {
       // reason to sign in — and a tap goes to sign-in and back here, rather
       // than a disabled control with a tooltip nobody can hover on a phone.
       if (guest) {
-        router.push(signInHref(pathname))
+        // The query too: it holds the side of Browse a link opened.
+        router.push(signInHref(pathname + window.location.search))
         return
       }
       const key = verdictKey(tmdbId, mediaType)
@@ -113,8 +115,8 @@ export function useVerdicts(guest: boolean): VerdictProps {
         await send()
         setVerdictSuccess(key)
       } catch (err) {
-        // Abandon the touch on failure, not just the optimistic value: if the
-        // mount-time hydration GET is still in flight, its (correct) answer
+        // Abandon the touch on failure, not just the optimistic value: if a
+        // hydration GET is still in flight, its (correct) answer
         // for this key must still be allowed to land once it resolves,
         // rather than being permanently skipped for the rest of the session.
         touchedVerdictsRef.current.delete(key)

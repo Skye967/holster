@@ -1,6 +1,5 @@
 "use client"
 
-import { useAuth } from "@clerk/nextjs"
 import { useEffect, useRef, useState } from "react"
 
 import { CardRow, RowItem } from "@/components/browse/card-row"
@@ -12,7 +11,6 @@ import {
   MIN_ROW_CARDS,
   ROW_SIZE,
   ROWS_FAILED_TEXT,
-  fetchRowCards,
   retryRateLimited,
   type RowCards,
   type RowEntry,
@@ -26,6 +24,7 @@ export function BrowseRow({
   row,
   eager,
   guestProviders,
+  loadCards,
   onHide,
   ...verdictProps
 }: {
@@ -33,11 +32,11 @@ export function BrowseRow({
   // Load the posters at once rather than as they scroll into view.
   eager: boolean
   guestProviders: number[] | null
-  // Must keep its identity between renders: a new one restarts the effect
-  // below, which fetches the row again.
+  // Both must keep their identity between renders: a new one restarts the
+  // effect below.
+  loadCards: (rowId: string) => Promise<RowCards>
   onHide: (rowId: string, error: string | null) => void
 } & VerdictProps) {
-  const { getToken } = useAuth()
   const [data, setData] = useState<RowCards | null>(null)
   const sectionRef = useRef<HTMLElement>(null)
 
@@ -50,10 +49,7 @@ export function BrowseRow({
       (entries) => {
         if (!entries.some((e) => e.isIntersecting)) return
         observer.disconnect()
-        retryRateLimited(
-          () => fetchRowCards(row.id, guestProviders, getToken),
-          signal,
-        )
+        retryRateLimited(() => loadCards(row.id), signal)
           .then((res) => {
             if (signal.aborted) return
             if (res.cards.length < MIN_ROW_CARDS) onHide(row.id, null)
@@ -72,10 +68,12 @@ export function BrowseRow({
       observer.disconnect()
       controller.abort()
     }
-  }, [row.id, guestProviders, getToken, onHide])
+  }, [row.id, loadCards, onHide])
 
-  // "Today's pick" learns which row it is only with its cards.
-  const heading = data?.heading ?? row.heading
+  // The list's heading suits the side; the one with the cards is the same on
+  // every side, so it is longer. Cards with another row's id are "Today's
+  // pick", and only their heading names the row picked.
+  const heading = data && data.id !== row.id ? data.heading : row.heading
 
   return (
     <CardRow
